@@ -1,14 +1,75 @@
-﻿<Window x:Class="birdy.MainWindow"
+<Window x:Class="birdy.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:birdy"
+        xmlns:componentModel="clr-namespace:System.ComponentModel;assembly=WindowsBase"
         mc:Ignorable="d"
-        Title="MainWindow" Height="450" Width="800">
+        Title="birdy" Height="600" Width="1000">
+    <Window.Resources>
+        <CollectionViewSource x:Key="VideosView">
+            <CollectionViewSource.SortDescriptions>
+                <componentModel:SortDescription PropertyName="BeginTime" Direction="Descending" />
+            </CollectionViewSource.SortDescriptions>
+            <CollectionViewSource.GroupDescriptions>
+                <PropertyGroupDescription PropertyName="Day" />
+            </CollectionViewSource.GroupDescriptions>
+        </CollectionViewSource>
+        <CollectionViewSource x:Key="PhotosView">
+            <CollectionViewSource.SortDescriptions>
+                <componentModel:SortDescription PropertyName="BeginTime" Direction="Descending" />
+            </CollectionViewSource.SortDescriptions>
+            <CollectionViewSource.GroupDescriptions>
+                <PropertyGroupDescription PropertyName="Day" />
+            </CollectionViewSource.GroupDescriptions>
+        </CollectionViewSource>
+
+        <Style x:Key="RecordingList" TargetType="ListBox">
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="VirtualizingPanel.IsVirtualizingWhenGrouping" Value="True" />
+            <Setter Property="ItemTemplate">
+                <Setter.Value>
+                    <DataTemplate DataType="{x:Type local:RecordingItem}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding Time}" Width="60" />
+                            <TextBlock Text="{Binding Description}" />
+                            <TextBlock Text="{Binding FavoriteMark}" Foreground="DarkOrange" Margin="6,0,0,0" />
+                        </StackPanel>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+                    </Style>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <GroupStyle x:Key="DayGroup">
+            <GroupStyle.HeaderTemplate>
+                <DataTemplate>
+                    <TextBlock Text="{Binding Name}" FontWeight="Bold" Margin="4,8,4,2" />
+                </DataTemplate>
+            </GroupStyle.HeaderTemplate>
+        </GroupStyle>
+    </Window.Resources>
+
     <DockPanel>
         <ToolBarTray DockPanel.Dock="Top">
-            <ToolBar x:Name="MainToolBar" MinHeight="32" />
+            <ToolBar x:Name="MainToolBar" MinHeight="32">
+                <Button x:Name="DownloadButton" Content="Ophalen" Click="DownloadButton_Click"
+                        ToolTip="Nieuwe opnames van de camera ophalen" />
+                <Button x:Name="StopButton" Content="Stoppen" Click="StopButton_Click" IsEnabled="False" />
+                <Separator />
+                <ToggleButton x:Name="FavoriteButton" Content="★ Favoriet" IsEnabled="False"
+                              Checked="FavoriteButton_Changed" Unchecked="FavoriteButton_Changed" />
+                <Button x:Name="FolderButton" Content="Map openen" Click="FolderButton_Click" />
+                <Separator />
+                <Button x:Name="SettingsButton" Content="Instellingen" Click="SettingsButton_Click" />
+            </ToolBar>
         </ToolBarTray>
 
         <StatusBar DockPanel.Dock="Bottom">
@@ -22,14 +83,34 @@
                 <ColumnDefinition Width="*" MinWidth="200" />
             </Grid.ColumnDefinitions>
 
-            <TabControl x:Name="MediaTabs" Grid.Column="0">
-                <TabItem Header="Video's" />
-                <TabItem Header="Foto's" />
+            <TabControl x:Name="MediaTabs" Grid.Column="0" SelectionChanged="Selection_Changed">
+                <TabItem Header="Video's">
+                    <ListBox x:Name="VideoList" Style="{StaticResource RecordingList}"
+                             ItemsSource="{Binding Source={StaticResource VideosView}}">
+                        <ListBox.GroupStyle>
+                            <StaticResource ResourceKey="DayGroup" />
+                        </ListBox.GroupStyle>
+                    </ListBox>
+                </TabItem>
+                <TabItem Header="Foto's">
+                    <ListBox x:Name="PhotoList" Style="{StaticResource RecordingList}"
+                             ItemsSource="{Binding Source={StaticResource PhotosView}}">
+                        <ListBox.GroupStyle>
+                            <StaticResource ResourceKey="DayGroup" />
+                        </ListBox.GroupStyle>
+                    </ListBox>
+                </TabItem>
             </TabControl>
 
             <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" />
 
-            <ContentControl x:Name="ContentPanel" Grid.Column="2" />
+            <Grid x:Name="ContentPanel" Grid.Column="2">
+                <!-- Hidden and not Collapsed: the player needs its window before the first video starts. -->
+                <local:VideoPanel x:Name="VideoPanel" Visibility="Hidden" />
+                <Image x:Name="PhotoImage" Visibility="Collapsed" />
+                <TextBlock x:Name="HintText" Text="Kies links een video of foto"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="Gray" />
+            </Grid>
         </Grid>
     </DockPanel>
 </Window>

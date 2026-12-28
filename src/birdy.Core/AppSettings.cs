@@ -7,7 +7,8 @@ public sealed record AppSettings
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    public static string DefaultPath { get; } = Path.Combine(
+    /// <summary>The variable BIRDY_SETTINGS points to another file, to try the app without touching the real settings.</summary>
+    public static string DefaultPath { get; } = Environment.GetEnvironmentVariable("BIRDY_SETTINGS") ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "birdy", "settings.json");
 
     public string CameraHost { get; init; } = "";

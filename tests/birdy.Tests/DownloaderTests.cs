@@ -40,9 +40,9 @@ public sealed class DownloaderTests : IDisposable
         Assert.Equal(Photo, File.ReadAllBytes(storedPhoto.Path));
         var storedVideo = Assert.Single(_library.GetDownloaded(MediaType.Video));
         Assert.Equal(video, storedVideo.Recording);
-        Assert.Equal([1, 2, 3], File.ReadAllBytes(storedVideo.Path));
-        Assert.Equal([8, 9], File.ReadAllBytes(storedVideo.AudioPath!));
-        Assert.Equal(1, storedVideo.FrameCount);
+        Assert.Equal(
+            AviWriter.Write(MediaParser.ParseVideo(Video).Blocks, TimeSpan.FromSeconds(8)),
+            File.ReadAllBytes(storedVideo.Path));
         Assert.Equal(2, DownloadCount);
         Assert.Empty(_folder.Files("*.part"));
     }
@@ -162,6 +162,37 @@ public sealed class DownloaderTests : IDisposable
         await Assert.ThrowsAsync<DiskFullException>(() => CreateDownloader(reservedSpace: long.MaxValue / 2).RunAsync());
 
         Assert.Equal(0, DownloadCount);
+    }
+
+    [Fact]
+    public async Task ReportsEachSavedRecording()
+    {
+        var video = AddFile("[M]", Now.AddHours(-1), Video);
+        var saved = new List<StoredRecording>();
+
+        await CreateDownloader().RunOnceAsync(new SynchronousProgress(status =>
+        {
+            if (status.Saved is not null)
+            {
+                saved.Add(status.Saved);
+            }
+        }));
+
+        Assert.Equal(video, Assert.Single(saved).Recording);
+        Assert.Equal(_library.GetDownloaded(MediaType.Video), saved);
+    }
+
+    [Fact]
+    public async Task RemembersFavorites()
+    {
+        var video = AddFile("[M]", Now.AddHours(-1), Video);
+        await CreateDownloader().RunOnceAsync();
+
+        _library.SetFavorite(video, true);
+        Assert.True(Assert.Single(_library.GetDownloaded(MediaType.Video)).IsFavorite);
+
+        _library.SetFavorite(video, false);
+        Assert.False(Assert.Single(_library.GetDownloaded(MediaType.Video)).IsFavorite);
     }
 
     [Fact]

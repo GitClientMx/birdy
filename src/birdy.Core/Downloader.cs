@@ -15,7 +15,9 @@ public enum DownloadState
     Failed,
 }
 
-public sealed record DownloadStatus(DownloadState State, int Completed = 0, int Total = 0, Exception? Error = null);
+/// <summary>Saved is the recording that was just downloaded, if any.</summary>
+public sealed record DownloadStatus(
+    DownloadState State, int Completed = 0, int Total = 0, StoredRecording? Saved = null, Exception? Error = null);
 
 public sealed class DownloaderOptions
 {
@@ -99,9 +101,10 @@ public sealed class Downloader(
 
             try
             {
-                library.Save(recording, await camera.DownloadAsync(recording, cancellationToken));
+                var saved = library.Save(recording, await camera.DownloadAsync(recording, cancellationToken));
                 completed++;
                 failuresInARow = 0;
+                progress?.Report(new DownloadStatus(DownloadState.Downloading, completed, pending.Count, saved));
             }
             catch (CameraUnreachableException)
             {
