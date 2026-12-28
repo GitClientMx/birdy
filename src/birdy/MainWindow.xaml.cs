@@ -10,6 +10,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using birdy.Core;
+using Microsoft.Win32;
 using Microsoft.Data.Sqlite;
 using Microsoft.VisualBasic.FileIO;
 
@@ -405,9 +406,14 @@ public partial class MainWindow : Window
 
     private async Task StartLiveAsync()
     {
-        if (GetCameraOptions() is null || !File.Exists(_settings.Go2RtcPath))
+        if (GetCameraOptions() is null)
         {
             ShowSettings();
+        }
+
+        if (GetCameraOptions() is not null && !File.Exists(_settings.Go2RtcPath))
+        {
+            ChooseGo2Rtc();
         }
 
         if (GetCameraOptions() is not { } options || !File.Exists(_settings.Go2RtcPath))
@@ -450,6 +456,31 @@ public partial class MainWindow : Window
                 StopLive();
                 ShowHint($"Het livebeeld start niet: {exception.Message}");
             }
+        }
+    }
+
+    private void ChooseGo2Rtc()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Livebeeld heeft het programma go2rtc nodig. Kies go2rtc.exe",
+            Filter = "Programma's|*.exe",
+        };
+
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        _settings = _settings with { Go2RtcPath = dialog.FileName };
+
+        try
+        {
+            _settings.Save(AppSettings.DefaultPath);
+        }
+        catch (Exception exception) when (IsStorageError(exception))
+        {
+            SetStatus($"De keuze is niet te bewaren: {exception.Message}");
         }
     }
 
