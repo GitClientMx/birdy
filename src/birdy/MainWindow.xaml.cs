@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -40,14 +41,26 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _live;
     private LiveServer? _liveServer;
     private RecordingItem? _shown;
+    private DateOnly _day = DateOnly.FromDateTime(DateTime.Today);
+    private DateOnly _month = DateOnly.FromDateTime(DateTime.Today);
 
     public MainWindow()
     {
         InitializeComponent();
-        Loaded += (_, _) => LoadSettings();
+        Loaded += (_, _) =>
+        {
+            ShowCalendar();
+            LoadSettings();
+        };
     }
 
     private ListBox CurrentList => MediaTabs.SelectedIndex == 0 ? VideoList : PhotoList;
+
+    /// <summary>What the calendar leads to: the current tab with the filters, newest first.</summary>
+    private List<RecordingItem> ShownItems =>
+        (MediaTabs.SelectedIndex == 0 ? _videos : _photos).Where(IsShown).OrderByDescending(item => item.BeginTime).ToList();
+
+    private bool ShowsAllDays => OnlyFavoritesBox.IsChecked == true;
 
     private RecordingItem? SelectedItem => CurrentList.SelectedItem as RecordingItem;
 
@@ -104,8 +117,10 @@ public partial class MainWindow : Window
             SetStatus($"De map met opnames is niet te openen: {exception.Message}");
         }
 
+        ShowNewestDay();
         ((CollectionViewSource)Resources["VideosView"]).Source = _videos;
         ((CollectionViewSource)Resources["PhotosView"]).Source = _photos;
+        ShowCalendar();
         ShowSelected();
         DownloadNewButton.IsChecked = _settings.DownloadNew;
 
@@ -297,12 +312,26 @@ public partial class MainWindow : Window
 
     private void AddFound(DownloadStatus status)
     {
-        foreach (var recording in status.Found ?? [])
+        if (status.Found is not { Count: > 0 } found)
+        {
+            return;
+        }
+
+        var isFirst = _videos.Count + _photos.Count == 0;
+
+        foreach (var recording in found)
         {
             (recording.Media == MediaType.Video ? _videos : _photos)
                 .Add(CreateItem(new StoredRecording(recording, Path: null, IsFavorite: false)));
         }
 
+        if (isFirst)
+        {
+            ShowNewestDay();
+            RefreshLists();
+        }
+
+        ShowCalendar();
         ShowPosition();
     }
 
@@ -336,7 +365,8 @@ public partial class MainWindow : Window
             || item.IsFavorite
             || item.Recording.Trigger != RecordingTrigger.LiveView);
 
-    private void RecordingsView_Filter(object sender, FilterEventArgs e) => e.Accepted = IsShown((RecordingItem)e.Item);
+    private void RecordingsView_Filter(object sender, FilterEventArgs e) =>
+        e.Accepted = e.Item is RecordingItem item && (ShowsAllDays || item.Date == _day) && IsShown(item);
 
     private void FilterButton_Changed(object sender, RoutedEventArgs e) => RefreshLists();
 
@@ -344,6 +374,7 @@ public partial class MainWindow : Window
     {
         ((CollectionViewSource)Resources["VideosView"]).View.Refresh();
         ((CollectionViewSource)Resources["PhotosView"]).View.Refresh();
+        ShowCalendar();
         ShowPosition();
 
         // While the list is being updated, the next report shows the new numbers.
@@ -606,24 +637,100 @@ public partial class MainWindow : Window
     }
 
     // The event of the lists bubbles up to the tabs, so this handles both.
-    private void Selection_Changed(object sender, SelectionChangedEventArgs e) => ShowSelected();
+    private void Selection_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        // The tabs select the first one while the window is being measured; a calendar filled then gets no height.
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        if (e.OriginalSource == MediaTabs)
+        {
+            ShowCalendar();
+        }
+
+        ShowSelected();
+    }
+
+    private void PreviousMonthButton_Click(object sender, RoutedEventArgs e) => ShowMonth(_month.AddMonths(-1));
+
+    private void NextMonthButton_Click(object sender, RoutedEventArgs e) => ShowMonth(_month.AddMonths(1));
+
+    private void ShowMonth(DateOnly month)
+    {
+        _month = month;
+        ShowCalendar();
+    }
+
+    private void DayList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DayList.SelectedItem is CalendarDay day && day.Date != _day)
+        {
+            ShowDay(day.Date);
+        }
+    }
+
+    private void ShowDay(DateOnly day)
+    {
+        _day = _month = day;
+        RefreshLists();
+    }
+
+    private void ShowNewestDay() =>
+        _day = _month = ShownItems.FirstOrDefault()?.Date ?? DateOnly.FromDateTime(DateTime.Today);
+
+    private void ShowCalendar()
+    {
+        var counts = ShownItems.CountBy(item => item.Date).ToDictionary();
+        var days = CalendarDay.GetMonth(_month, counts);
+
+        // A new list takes the focus away from the day, so the arrow keys would stop working.
+        if (DayList.ItemsSource is not IReadOnlyList<CalendarDay> shown || !shown.SequenceEqual(days))
+        {
+            DayList.ItemsSource = days;
+        }
+
+        DayList.SelectedItem = days.FirstOrDefault(day => day.IsInMonth && day.Date == _day);
+        MonthText.Text = _month.ToString("MMMM yyyy", CultureInfo.GetCultureInfo("nl-NL"));
+        PreviousMonthButton.IsEnabled = counts.Keys.Any(date => date < days.First(day => day.IsInMonth).Date);
+        NextMonthButton.IsEnabled = counts.Keys.Any(date => date > days.Last(day => day.IsInMonth).Date);
+        CalendarPanel.Visibility = ShowsAllDays ? Visibility.Collapsed : Visibility.Visible;
+    }
 
     private void OlderButton_Click(object sender, RoutedEventArgs e) => MoveSelection(1);
 
     private void NewerButton_Click(object sender, RoutedEventArgs e) => MoveSelection(-1);
 
-    // The newest recording is at the top of the list.
+    // Goes on to another day when this was the first or last recording of the day.
     private void MoveSelection(int offset)
     {
-        CurrentList.SelectedIndex += offset;
-        CurrentList.ScrollIntoView(CurrentList.SelectedItem);
+        var items = ShownItems;
+        var index = SelectedItem is { } selected ? items.IndexOf(selected) : -1;
+
+        if (index < 0 || index + offset < 0 || index + offset >= items.Count)
+        {
+            return;
+        }
+
+        var item = items[index + offset];
+
+        if (!ShowsAllDays && item.Date != _day)
+        {
+            ShowDay(item.Date);
+        }
+
+        CurrentList.SelectedItem = item;
+        CurrentList.ScrollIntoView(item);
     }
 
     private void ShowPosition()
     {
-        var index = CurrentList.SelectedIndex;
-        OlderButton.IsEnabled = index >= 0 && index < CurrentList.Items.Count - 1;
+        var items = ShownItems;
+        var index = SelectedItem is { } selected ? items.IndexOf(selected) : -1;
+        OlderButton.IsEnabled = index >= 0 && index < items.Count - 1;
         NewerButton.IsEnabled = index > 0;
+        EmptyText.Text = ShowsAllDays ? "Nog geen favorieten hier." : "Geen opnames op deze dag. Kies een groene dag in de kalender.";
         EmptyText.Visibility = CurrentList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         TitleText.Text = _live is not null ? "Livebeeld" : SelectedItem?.Title ?? "";
     }

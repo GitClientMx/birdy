@@ -21,6 +21,7 @@ public sealed class RecordingItem(StoredRecording stored, Action<RecordingItem> 
 
     public Recording Recording => stored.Recording;
     public DateTime BeginTime => Recording.BeginTime;
+    public DateOnly Date => DateOnly.FromDateTime(BeginTime);
     public string Day => Capitalize(BeginTime.ToString("dddd d MMMM yyyy", Dutch));
     public string Time => BeginTime.ToString("HH:mm:ss", Dutch);
     public string Title => $"{Day}, {Time}";
