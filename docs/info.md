@@ -41,6 +41,7 @@ Het is een wifi-camera uit de iCSee/XMEye-familie die het protocol DVRIP spreekt
 - **Wakker:** de poort accepteert een verbinding. Dat gebeurt in elk geval als je het livebeeld in de app opent.
 - **Na een beweging:** op 28 december 2026 duurde een bewegingsopname van 14:29:37 tot 14:29:49, en om 14:29:45 bereikte birdy de camera, met de app van de camera dicht. De poort gaat dus ook open bij beweging, maar waarschijnlijk kort: birdy kon de opname toen niet meer ophalen.
 - **Verbinding openhouden:** met een extra ingelogde sessie die openblijft, haalde birdy op 28 december 2026 om 14:48 zowel de foto als de video op, 21 seconden na het einde van de video. Dit is één keer getest, met de app van de camera dicht. Wat het met de accu doet, is niet gemeten.
+- **Wekken via de fabrikant:** de instelling `NetWork.HeartBeatServCfg` bevat een openbaar serveradres (`HeartBeatServIp`, gelezen op 28 december 2026). Dat past bij wat [icsee-local](https://github.com/hardwaytech/icsee-local) beschrijft: een slapende camera houdt een verbinding open met die server op poort 6612 en wordt daarover gewekt met een sleutel die hij zelf meestuurt. De verbinding zelf is op deze camera niet bekeken.
 - **Bij livebeeld:** de poort was een keer 48 seconden open, precies zolang het livebeeld openstond.
 - **Tussendoor weg:** tijdens het ophalen van de foto’s was de camera in 20 minuten twee keer 20 tot 25 seconden onbereikbaar. De app moet dus altijd kunnen wachten en verdergaan.
 
