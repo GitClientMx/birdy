@@ -25,6 +25,10 @@ public sealed class Camera(CameraOptions options)
         }
     }
 
+    /// <summary>Logs in and stays connected until the session is disposed, which may keep the camera awake.</summary>
+    public Task<DvripSession> OpenSessionAsync(CancellationToken cancellationToken = default) =>
+        DvripSession.OpenAsync(options, cancellationToken);
+
     /// <summary>Lists the recordings that begin in the given period, oldest first.</summary>
     public async Task<IReadOnlyList<Recording>> ListAsync(
         MediaType media, DateTime from, DateTime to, CancellationToken cancellationToken = default)
