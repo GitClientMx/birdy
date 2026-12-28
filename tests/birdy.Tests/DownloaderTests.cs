@@ -35,14 +35,14 @@ public sealed class DownloaderTests : IDisposable
         await downloader.RunOnceAsync();
         await downloader.RunOnceAsync();
 
-        var storedPhoto = Assert.Single(_library.GetDownloaded(MediaType.Photo));
+        var storedPhoto = Assert.Single(Downloaded(MediaType.Photo));
         Assert.Equal(photo, storedPhoto.Recording);
-        Assert.Equal(Photo, File.ReadAllBytes(storedPhoto.Path));
-        var storedVideo = Assert.Single(_library.GetDownloaded(MediaType.Video));
+        Assert.Equal(Photo, File.ReadAllBytes(storedPhoto.Path!));
+        var storedVideo = Assert.Single(Downloaded(MediaType.Video));
         Assert.Equal(video, storedVideo.Recording);
         Assert.Equal(
             AviWriter.Write(MediaParser.ParseVideo(Video).Blocks, TimeSpan.FromSeconds(8)),
-            File.ReadAllBytes(storedVideo.Path));
+            File.ReadAllBytes(storedVideo.Path!));
         Assert.Equal(2, DownloadCount);
         Assert.Empty(_folder.Files("*.part"));
     }
@@ -70,11 +70,11 @@ public sealed class DownloaderTests : IDisposable
         var downloader = CreateDownloader(time: time);
 
         await downloader.RunOnceAsync();
-        Assert.Equal([motion], _library.GetDownloaded(MediaType.Video).Select(item => item.Recording));
+        Assert.Equal([motion], Downloaded(MediaType.Video).Select(item => item.Recording));
 
         time.Now = Now.AddMinutes(5);
         await downloader.RunOnceAsync();
-        Assert.Equal([motion, live], _library.GetDownloaded(MediaType.Video).Select(item => item.Recording));
+        Assert.Equal([motion, live], Downloaded(MediaType.Video).Select(item => item.Recording));
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public sealed class DownloaderTests : IDisposable
 
         Assert.Equal(2, states.Count(state => state == DownloadState.Unreachable));
         Assert.Equal(DownloadState.UpToDate, states[^1]);
-        Assert.Equal(2, _library.GetDownloaded(MediaType.Video).Count);
+        Assert.Equal(2, Downloaded(MediaType.Video).Count());
     }
 
     [Fact]
@@ -128,7 +128,7 @@ public sealed class DownloaderTests : IDisposable
             await downloader.RunOnceAsync();
         }
 
-        Assert.Equal(good, Assert.Single(_library.GetDownloaded(MediaType.Video)).Recording);
+        Assert.Equal(good, Assert.Single(Downloaded(MediaType.Video)).Recording);
         Assert.Empty(_library.GetPending());
         Assert.Equal(1 + RecordingLibrary.MaxRefusals, DownloadCount);
     }
@@ -165,6 +165,97 @@ public sealed class DownloaderTests : IDisposable
     }
 
     [Fact]
+    public async Task RefreshListsNewestFirstWithoutDownloading()
+    {
+        var old = AddFile("[M]", Now.AddMonths(-2), Video);
+        var recent = AddFile("[M]", Now.AddHours(-1), Video);
+        var found = new List<Recording>();
+        var progress = new SynchronousProgress(status => found.AddRange(status.Found ?? []));
+        var downloader = CreateDownloader();
+
+        await downloader.RefreshAsync(progress);
+        await downloader.RefreshAsync(progress);
+
+        Assert.Equal([recent, old], found);
+        Assert.Equal([recent, old], _library.GetRecordings(MediaType.Video).Select(item => item.Recording));
+        Assert.All(_library.GetRecordings(MediaType.Video), item => Assert.Null(item.Path));
+        Assert.Equal(0, DownloadCount);
+    }
+
+    [Fact]
+    public async Task RefreshContinuesWithTheMonthWhereTheCameraFellAsleep()
+    {
+        AddFile("[M]", Now.AddHours(-1), Video);
+        AddFile("[M]", Now.AddMonths(-2), Video);
+        var hasSlept = false;
+        var loginsBeforeSleep = 0;
+        var progress = new SynchronousProgress(status =>
+        {
+            if (status.Found is not null && !hasSlept)
+            {
+                hasSlept = true;
+                loginsBeforeSleep = _fake.LoginCount;
+                _fake.IsAsleep = true;
+            }
+            else if (status.State == DownloadState.Unreachable)
+            {
+                _fake.IsAsleep = false;
+            }
+        });
+
+        await CreateDownloader().RefreshAsync(progress);
+
+        Assert.Equal(2, _library.GetRecordings(MediaType.Video).Count);
+
+        // 24 months of photos and videos, and once the recent videos after waking up.
+        Assert.True(hasSlept);
+        Assert.Equal(24 * 2 + 1, _fake.LoginCount);
+        Assert.Equal(2, loginsBeforeSleep);
+    }
+
+    [Fact]
+    public async Task DownloadsOneRecordingAndWaitsForTheCamera()
+    {
+        var wanted = AddFile("[M]", Now.AddHours(-2), Video);
+        AddFile("[M]", Now.AddHours(-1), Video);
+        var downloader = CreateDownloader();
+        await downloader.RefreshAsync();
+        _fake.IsAsleep = true;
+        var progress = new SynchronousProgress(status =>
+        {
+            if (status.State == DownloadState.Unreachable)
+            {
+                _fake.IsAsleep = false;
+            }
+        });
+
+        var saved = await downloader.DownloadAsync(wanted, progress);
+
+        Assert.Equal(wanted, saved.Recording);
+        Assert.Equal([saved], Downloaded(MediaType.Video));
+        Assert.True(File.Exists(saved.Path));
+    }
+
+    [Fact]
+    public async Task CancellingADownloadLeavesTheCameraFreeForTheNext()
+    {
+        var first = AddFile("[M]", Now.AddHours(-2), Video);
+        var second = AddFile("[M]", Now.AddHours(-1), Video);
+        var downloader = CreateDownloader();
+        await downloader.RefreshAsync();
+        using var source = new CancellationTokenSource();
+        _fake.IsAsleep = true;
+        var cancelled = downloader.DownloadAsync(
+            first, new SynchronousProgress(status => { if (status.Error is not null) { source.Cancel(); } }), source.Token);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+        _fake.IsAsleep = false;
+
+        await downloader.DownloadAsync(second);
+
+        Assert.Equal(second, Assert.Single(Downloaded(MediaType.Video)).Recording);
+    }
+
+    [Fact]
     public async Task ReportsEachSavedRecording()
     {
         var video = AddFile("[M]", Now.AddHours(-1), Video);
@@ -179,7 +270,7 @@ public sealed class DownloaderTests : IDisposable
         }));
 
         Assert.Equal(video, Assert.Single(saved).Recording);
-        Assert.Equal(_library.GetDownloaded(MediaType.Video), saved);
+        Assert.Equal(Downloaded(MediaType.Video), saved);
     }
 
     [Fact]
@@ -189,10 +280,10 @@ public sealed class DownloaderTests : IDisposable
         await CreateDownloader().RunOnceAsync();
 
         _library.SetFavorite(video, true);
-        Assert.True(Assert.Single(_library.GetDownloaded(MediaType.Video)).IsFavorite);
+        Assert.True(Assert.Single(Downloaded(MediaType.Video)).IsFavorite);
 
         _library.SetFavorite(video, false);
-        Assert.False(Assert.Single(_library.GetDownloaded(MediaType.Video)).IsFavorite);
+        Assert.False(Assert.Single(Downloaded(MediaType.Video)).IsFavorite);
     }
 
     [Fact]
@@ -204,6 +295,9 @@ public sealed class DownloaderTests : IDisposable
 
         Assert.Equal([video], new RecordingLibrary(_folder.Path).GetPending());
     }
+
+    private IEnumerable<StoredRecording> Downloaded(MediaType media) =>
+        _library.GetRecordings(media).Where(item => item.Path is not null);
 
     private int DownloadCount => _fake.Actions.Count(action => action == "DownloadStart");
 

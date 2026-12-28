@@ -5,8 +5,8 @@ using Microsoft.Data.Sqlite;
 
 namespace birdy.Core;
 
-/// <summary>A downloaded recording: a JPEG or an AVI file.</summary>
-public sealed record StoredRecording(Recording Recording, string Path, bool IsFavorite);
+/// <summary>A known recording. Path is a JPEG or an AVI file, or null when it is only on the camera.</summary>
+public sealed record StoredRecording(Recording Recording, string? Path, bool IsFavorite);
 
 /// <summary>
 /// The recordings on this computer: files in a folder, and a database that also knows what still has to be downloaded.
@@ -50,15 +50,20 @@ public sealed class RecordingLibrary
 
     public long FreeSpace => new DriveInfo(_folder).AvailableFreeSpace;
 
-    /// <summary>Remembers recordings that are on the camera. What was downloaded already stays as it is.</summary>
-    public void Add(IEnumerable<Recording> recordings)
+    /// <summary>
+    /// Remembers recordings that are on the camera, and returns those that are new.
+    /// What was downloaded already stays as it is.
+    /// </summary>
+    public IReadOnlyList<Recording> Add(IEnumerable<Recording> recordings)
     {
+        var added = new List<Recording>();
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
 
         foreach (var recording in recordings)
         {
             using var command = CreateCommand(connection, """
+                SELECT NOT EXISTS (SELECT 1 FROM Recordings WHERE FileName = $fileName);
                 INSERT INTO Recordings (FileName, Media, BeginTime, EndTime, SizeInKilobytes)
                 VALUES ($fileName, $media, $begin, $end, $size)
                 ON CONFLICT (FileName) DO UPDATE SET EndTime = $end, SizeInKilobytes = $size WHERE Path IS NULL
@@ -69,10 +74,16 @@ public sealed class RecordingLibrary
                 ("$end", FormatTime(recording.EndTime)),
                 ("$size", recording.SizeInKilobytes));
             command.Transaction = transaction;
-            command.ExecuteNonQuery();
+
+            if (command.ExecuteScalar() is 1L)
+            {
+                added.Add(recording);
+            }
         }
 
         transaction.Commit();
+
+        return added;
     }
 
     public DateTime? LatestBeginTime(MediaType media)
@@ -108,25 +119,27 @@ public sealed class RecordingLibrary
             .Select(item => item.Recording).ToList();
     }
 
-    public IReadOnlyList<StoredRecording> GetDownloaded(MediaType media)
+    /// <summary>All known recordings, newest first, downloaded or not.</summary>
+    public IReadOnlyList<StoredRecording> GetRecordings(MediaType media)
     {
         using var connection = Open();
         using var command = CreateCommand(
             connection,
-            "SELECT * FROM Recordings WHERE Path IS NOT NULL AND Media = $media ORDER BY BeginTime DESC",
+            "SELECT * FROM Recordings WHERE Media = $media ORDER BY BeginTime DESC",
             ("$media", (int)media));
         using var reader = command.ExecuteReader();
-        var downloaded = new List<StoredRecording>();
+        var recordings = new List<StoredRecording>();
+        var path = reader.GetOrdinal("Path");
 
         while (reader.Read())
         {
-            downloaded.Add(new StoredRecording(
+            recordings.Add(new StoredRecording(
                 ReadRecording(reader),
-                Path.Combine(_folder, reader.GetString(reader.GetOrdinal("Path"))),
+                reader.IsDBNull(path) ? null : Path.Combine(_folder, reader.GetString(path)),
                 reader.GetBoolean(reader.GetOrdinal("IsFavorite"))));
         }
 
-        return downloaded;
+        return recordings;
     }
 
     /// <summary>Takes the photo or video out of a downloaded file and stores it.</summary>

@@ -31,7 +31,7 @@
             <Setter Property="ItemTemplate">
                 <Setter.Value>
                     <DataTemplate DataType="{x:Type local:RecordingItem}">
-                        <StackPanel Orientation="Horizontal">
+                        <StackPanel Orientation="Horizontal" Opacity="{Binding Opacity}">
                             <TextBlock Text="{Binding Time}" Width="60" />
                             <TextBlock Text="{Binding Description}" />
                             <TextBlock Text="{Binding FavoriteMark}" Foreground="DarkOrange" Margin="6,0,0,0" />
@@ -60,8 +60,8 @@
     <DockPanel>
         <ToolBarTray DockPanel.Dock="Top">
             <ToolBar x:Name="MainToolBar" MinHeight="32">
-                <Button x:Name="DownloadButton" Content="Ophalen" Click="DownloadButton_Click"
-                        ToolTip="Nieuwe opnames van de camera ophalen" />
+                <Button x:Name="RefreshButton" Content="Lijst vernieuwen" Click="RefreshButton_Click"
+                        ToolTip="Kijken welke opnames er op de camera staan" />
                 <Button x:Name="StopButton" Content="Stoppen" Click="StopButton_Click" IsEnabled="False" />
                 <Separator />
                 <ToggleButton x:Name="FavoriteButton" Content="★ Favoriet" IsEnabled="False"
@@ -109,7 +109,8 @@
                 <local:VideoPanel x:Name="VideoPanel" Visibility="Hidden" />
                 <Image x:Name="PhotoImage" Visibility="Collapsed" />
                 <TextBlock x:Name="HintText" Text="Kies links een video of foto"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="Gray" />
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="Gray"
+                           TextAlignment="Center" TextWrapping="Wrap" Margin="12" />
             </Grid>
         </Grid>
     </DockPanel>

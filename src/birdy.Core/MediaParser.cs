@@ -14,7 +14,7 @@ public sealed record MediaBlock(BlockKind Kind, byte[] Data);
 
 /// <summary>
 /// The parts of a downloaded video, in the order of the file.
-/// SkippedBytes counts what was not recognised and is 0 for an undamaged file.
+/// SkippedBytes counts what was not recognised. The camera pads a file with up to 1 kB of 0xFF, which counts too.
 /// </summary>
 public sealed record VideoContent(IReadOnlyList<MediaBlock> Blocks, int SkippedBytes);
 

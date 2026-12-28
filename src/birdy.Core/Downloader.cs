@@ -15,9 +15,14 @@ public enum DownloadState
     Failed,
 }
 
-/// <summary>Saved is the recording that was just downloaded, if any.</summary>
+/// <summary>Saved is the recording that was just downloaded, and Found are new recordings in the list.</summary>
 public sealed record DownloadStatus(
-    DownloadState State, int Completed = 0, int Total = 0, StoredRecording? Saved = null, Exception? Error = null);
+    DownloadState State,
+    int Completed = 0,
+    int Total = 0,
+    StoredRecording? Saved = null,
+    IReadOnlyList<Recording>? Found = null,
+    Exception? Error = null);
 
 public sealed class DownloaderOptions
 {
@@ -36,7 +41,10 @@ public sealed class DownloaderOptions
 
 public sealed class DiskFullException() : Exception("There is not enough free space on the disk.");
 
-/// <summary>Copies new recordings from the camera to the library, and waits when the camera sleeps.</summary>
+/// <summary>
+/// Copies recordings from the camera to the library, and waits when the camera sleeps.
+/// The methods can be used at the same time; the camera gets one connection at a time.
+/// </summary>
 public sealed class Downloader(
     Camera camera, RecordingLibrary library, DownloaderOptions? options = null, TimeProvider? timeProvider = null)
 {
@@ -50,7 +58,29 @@ public sealed class Downloader(
 
     private readonly DownloaderOptions _options = options ?? new DownloaderOptions();
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
-    private bool _hasFullList;
+    private readonly SemaphoreSlim _cameraGate = new(1);
+    private readonly SemaphoreSlim _listGate = new(1);
+    private Queue<(MediaType Media, DateTime Month)>? _history;
+
+    /// <summary>Updates the list of recordings without downloading them. Waits until the camera is awake.</summary>
+    public Task RefreshAsync(IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default) =>
+        RetryWhileUnreachableAsync(async () =>
+        {
+            await UpdateListAsync(progress, cancellationToken);
+            progress?.Report(new DownloadStatus(DownloadState.UpToDate));
+
+            return true;
+        }, progress, cancellationToken);
+
+    /// <summary>Downloads one recording. Waits until the camera is awake.</summary>
+    public Task<StoredRecording> DownloadAsync(
+        Recording recording, IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default) =>
+        RetryWhileUnreachableAsync(() =>
+        {
+            progress?.Report(new DownloadStatus(DownloadState.Downloading, 0, 1));
+
+            return FetchAsync(recording, cancellationToken);
+        }, progress, cancellationToken);
 
     /// <summary>
     /// Keeps downloading until it is cancelled. Stops with an exception when waiting does not help:
@@ -83,8 +113,7 @@ public sealed class Downloader(
     /// <summary>Asks for new recordings and downloads everything that is missing.</summary>
     public async Task RunOnceAsync(IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default)
     {
-        progress?.Report(new DownloadStatus(DownloadState.Listing));
-        await UpdateListAsync(cancellationToken);
+        await UpdateListAsync(progress, cancellationToken);
 
         var pending = library.GetPending();
         var completed = 0;
@@ -94,27 +123,15 @@ public sealed class Downloader(
         {
             progress?.Report(new DownloadStatus(DownloadState.Downloading, completed, pending.Count));
 
-            if (library.FreeSpace < _options.ReservedSpace + recording.SizeInKilobytes * 1024L)
-            {
-                throw new DiskFullException();
-            }
-
             try
             {
-                var saved = library.Save(recording, await camera.DownloadAsync(recording, cancellationToken));
+                var saved = await FetchAsync(recording, cancellationToken);
                 completed++;
                 failuresInARow = 0;
                 progress?.Report(new DownloadStatus(DownloadState.Downloading, completed, pending.Count, saved));
             }
-            catch (CameraUnreachableException)
+            catch (CameraException exception) when (exception is not (CameraUnreachableException or CameraLoginException))
             {
-                library.MarkFailed(recording, isRefusal: false);
-                throw;
-            }
-            catch (CameraException exception) when (exception is not CameraLoginException)
-            {
-                library.MarkFailed(recording, isRefusal: true);
-
                 if (++failuresInARow == MaxFailuresInARow)
                 {
                     throw;
@@ -125,23 +142,108 @@ public sealed class Downloader(
         progress?.Report(new DownloadStatus(DownloadState.UpToDate, completed, pending.Count));
     }
 
-    private async Task UpdateListAsync(CancellationToken cancellationToken)
+    private async Task<T> RetryWhileUnreachableAsync<T>(
+        Func<Task<T>> action, IProgress<DownloadStatus>? progress, CancellationToken cancellationToken)
     {
-        var now = _timeProvider.GetLocalNow().DateTime;
-
-        foreach (var media in new[] { MediaType.Photo, MediaType.Video })
+        while (true)
         {
-            // The first round lists everything. The camera cannot tell an empty month from an error,
-            // so a month that was missed once is found again the next time birdy starts.
-            var from = _hasFullList && library.LatestBeginTime(media) is { } latest
-                ? latest - Overlap
-                : new DateTime(now.Year, now.Month, 1).AddMonths(1 - _options.HistoryInMonths);
+            try
+            {
+                return await action();
+            }
+            catch (CameraUnreachableException exception)
+            {
+                progress?.Report(new DownloadStatus(DownloadState.Unreachable, Error: exception));
+            }
 
-            // The clock of the camera may be ahead.
-            var found = await camera.ListAsync(media, from, now + Overlap, cancellationToken);
-            library.Add(found.Where(recording => recording.EndTime <= now - SettleTime));
+            await Task.Delay(_options.RetryInterval, cancellationToken);
+        }
+    }
+
+    private async Task<StoredRecording> FetchAsync(Recording recording, CancellationToken cancellationToken)
+    {
+        if (library.FreeSpace < _options.ReservedSpace + recording.SizeInKilobytes * 1024L)
+        {
+            throw new DiskFullException();
         }
 
-        _hasFullList = true;
+        await _cameraGate.WaitAsync(cancellationToken);
+
+        try
+        {
+            return library.Save(recording, await camera.DownloadAsync(recording, cancellationToken));
+        }
+        catch (CameraException exception) when (exception is not CameraLoginException)
+        {
+            library.MarkFailed(recording, isRefusal: exception is not CameraUnreachableException);
+            throw;
+        }
+        finally
+        {
+            _cameraGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Asks for the recordings since the latest known one, and once per run also for all earlier months. The camera
+    /// cannot tell an empty month from an error, so this way a month that was missed is found the next time.
+    /// </summary>
+    private async Task UpdateListAsync(IProgress<DownloadStatus>? progress, CancellationToken cancellationToken)
+    {
+        progress?.Report(new DownloadStatus(DownloadState.Listing));
+        await _listGate.WaitAsync(cancellationToken);
+
+        try
+        {
+            var now = _timeProvider.GetLocalNow().DateTime;
+
+            foreach (var media in new[] { MediaType.Photo, MediaType.Video })
+            {
+                if (library.LatestBeginTime(media) is { } latest)
+                {
+                    // The clock of the camera may be ahead.
+                    await ListAsync(media, latest - Overlap, now + Overlap);
+                }
+            }
+
+            _history ??= new(
+                from monthsAgo in Enumerable.Range(0, _options.HistoryInMonths)
+                from media in new[] { MediaType.Photo, MediaType.Video }
+                select (media, new DateTime(now.Year, now.Month, 1).AddMonths(-monthsAgo)));
+
+            // A month leaves the queue when it is stored, so after an interruption the rest follows.
+            while (_history.TryPeek(out var item))
+            {
+                var end = item.Month.AddMonths(1).AddSeconds(-1);
+                await ListAsync(item.Media, item.Month, end > now ? now + Overlap : end);
+                _history.Dequeue();
+            }
+
+            async Task ListAsync(MediaType media, DateTime from, DateTime to)
+            {
+                await _cameraGate.WaitAsync(cancellationToken);
+                IReadOnlyList<Recording> found;
+
+                try
+                {
+                    found = await camera.ListAsync(media, from, to, cancellationToken);
+                }
+                finally
+                {
+                    _cameraGate.Release();
+                }
+
+                var added = library.Add(found.Where(recording => recording.EndTime <= now - SettleTime));
+
+                if (added.Count > 0)
+                {
+                    progress?.Report(new DownloadStatus(DownloadState.Listing, Found: added));
+                }
+            }
+        }
+        finally
+        {
+            _listGate.Release();
+        }
     }
 }
