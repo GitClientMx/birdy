@@ -6,7 +6,7 @@
         xmlns:local="clr-namespace:birdy"
         xmlns:componentModel="clr-namespace:System.ComponentModel;assembly=WindowsBase"
         mc:Ignorable="d"
-        Title="birdy" Height="800" Width="1280" MinHeight="520" MinWidth="1080"
+        Title="birdy" Height="800" Width="1280" MinHeight="640" MinWidth="1080"
         Background="White" Foreground="{StaticResource InkBrush}" FontSize="15"
         FontFamily="Segoe UI Variable Text, Segoe UI">
     <Window.Resources>
@@ -131,6 +131,50 @@
             <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
             <Setter Property="Padding" Value="8,0,0,0" />
         </Style>
+
+        <Style x:Key="CalendarDayItem" TargetType="ListBoxItem">
+            <Setter Property="AutomationProperties.Name"
+                    Value="{Binding Converter={x:Static local:CalendarDayName.Instance}}" />
+            <Setter Property="ToolTip" Value="{Binding Converter={x:Static local:CalendarDayName.Instance}}" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Day" Height="30" Margin="2" CornerRadius="6" BorderThickness="2" BorderBrush="Transparent">
+                            <TextBlock Text="{Binding Date.Day}" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Level}" Value="0">
+                                <Setter Property="IsEnabled" Value="False" />
+                                <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Level}" Value="1">
+                                <Setter TargetName="Day" Property="Background" Value="#D5E3CF" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Level}" Value="2">
+                                <Setter TargetName="Day" Property="Background" Value="#ACCBA6" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Level}" Value="3">
+                                <Setter TargetName="Day" Property="Background" Value="#7FAE82" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsInMonth}" Value="False">
+                                <Setter Property="Visibility" Value="Hidden" />
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Day" Property="BorderBrush" Value="{StaticResource GreenBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Day" Property="Background" Value="{StaticResource GreenBrush}" />
+                                <Setter Property="Foreground" Value="White" />
+                                <Setter Property="FontWeight" Value="Bold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <DockPanel>
@@ -194,16 +238,106 @@
                 <ColumnDefinition Width="*" MinWidth="700" />
             </Grid.ColumnDefinitions>
 
+            <!-- On top of the tabs and not inside them: a screen reader finds only the tabs and their content there. -->
+            <ToggleButton x:Name="FiltersButton" Grid.Column="0" Panel.ZIndex="1" Margin="0,16,16,0" Padding="8,0"
+                          HorizontalAlignment="Right" VerticalAlignment="Top" Tag="{StaticResource FilterIcon}"
+                          ToolTip="Kiezen welke opnames je ziet" AutomationProperties.Name="Filters">
+                <ToggleButton.Style>
+                    <Style TargetType="ToggleButton" BasedOn="{StaticResource ActionButton}">
+                        <Style.Triggers>
+                            <!-- Otherwise the click that closes the popup opens it again. -->
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter Property="IsHitTestVisible" Value="False" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsChecked, ElementName=OnlyFavoritesBox}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource YellowBrush}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsChecked, ElementName=ShowLiveRecordingsButton}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource YellowBrush}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsChecked, ElementName=ShowHiddenButton}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource YellowBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ToggleButton.Style>
+            </ToggleButton>
+            <Popup IsOpen="{Binding IsChecked, ElementName=FiltersButton}" StaysOpen="False" AllowsTransparency="True"
+                   PlacementTarget="{Binding ElementName=FiltersButton}" VerticalOffset="6">
+                <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="14,10">
+                    <StackPanel>
+                        <CheckBox x:Name="OnlyFavoritesBox" Content="Alleen favorieten, van alle dagen"
+                                  Style="{StaticResource FilterBox}"
+                                  Checked="FilterButton_Changed" Unchecked="FilterButton_Changed" />
+                        <CheckBox x:Name="ShowLiveRecordingsButton" Content="Livebeeld-opnames tonen"
+                                  Style="{StaticResource FilterBox}"
+                                  ToolTip="De camera neemt ook op zolang iemand het livebeeld bekijkt"
+                                  Checked="FilterButton_Changed" Unchecked="FilterButton_Changed" />
+                        <CheckBox x:Name="ShowHiddenButton" Content="Verborgen tonen" Style="{StaticResource FilterBox}"
+                                  ToolTip="Ook de opnames tonen die je hebt verborgen"
+                                  Checked="FilterButton_Changed" Unchecked="FilterButton_Changed" />
+                    </StackPanel>
+                </Border>
+            </Popup>
+
+            <StackPanel x:Name="CalendarPanel" Grid.Column="0" Panel.ZIndex="1" Margin="16,64,16,0" VerticalAlignment="Top">
+                <DockPanel>
+                    <Button x:Name="PreviousMonthButton" DockPanel.Dock="Left" Tag="{StaticResource OlderIcon}" Padding="8,0"
+                            Style="{StaticResource PlainButton}" Click="PreviousMonthButton_Click"
+                            ToolTip="Vorige maand" AutomationProperties.Name="Vorige maand" />
+                    <Button x:Name="NextMonthButton" DockPanel.Dock="Right" Tag="{StaticResource NewerIcon}" Padding="8,0"
+                            Style="{StaticResource PlainButton}" Click="NextMonthButton_Click"
+                            ToolTip="Volgende maand" AutomationProperties.Name="Volgende maand" />
+                    <TextBlock x:Name="MonthText" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </DockPanel>
+                <UniformGrid Rows="1" TextElement.FontSize="13" TextElement.Foreground="{StaticResource MutedBrush}">
+                    <TextBlock Text="ma" TextAlignment="Center" />
+                    <TextBlock Text="di" TextAlignment="Center" />
+                    <TextBlock Text="wo" TextAlignment="Center" />
+                    <TextBlock Text="do" TextAlignment="Center" />
+                    <TextBlock Text="vr" TextAlignment="Center" />
+                    <TextBlock Text="za" TextAlignment="Center" />
+                    <TextBlock Text="zo" TextAlignment="Center" />
+                </UniformGrid>
+                <ListBox x:Name="DayList"
+                         ItemContainerStyle="{StaticResource CalendarDayItem}" SelectionChanged="DayList_SelectionChanged"
+                         AutomationProperties.Name="Kalender">
+                    <!-- Without the usual scroll viewer, because a month always fits. -->
+                    <ListBox.Template>
+                        <ControlTemplate TargetType="ListBox">
+                            <ItemsPresenter />
+                        </ControlTemplate>
+                    </ListBox.Template>
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Columns="7" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
+            </StackPanel>
+
             <TabControl x:Name="MediaTabs" Grid.Column="0" SelectionChanged="Selection_Changed"
                         ItemContainerStyle="{StaticResource MediaTab}">
                 <TabControl.Template>
                     <ControlTemplate TargetType="TabControl">
                         <DockPanel Background="{StaticResource PanelBrush}">
-                            <Border DockPanel.Dock="Top" Background="{StaticResource SoftBrush}" CornerRadius="8" Margin="16,16,16,8">
+                            <Border DockPanel.Dock="Top" Background="{StaticResource SoftBrush}" CornerRadius="8" Margin="16,16,64,8">
                                 <UniformGrid Rows="1" IsItemsHost="True" />
                             </Border>
-                            <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"
-                                              Margin="0,88,0,0" />
+                            <Border DockPanel.Dock="Top">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Height" Value="{Binding ActualHeight, ElementName=CalendarPanel}" />
+                                        <Style.Triggers>
+                                            <!-- A collapsed element keeps its last ActualHeight. -->
+                                            <DataTrigger Binding="{Binding Visibility, ElementName=CalendarPanel}" Value="Collapsed">
+                                                <Setter Property="Height" Value="0" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                            </Border>
+                            <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" />
                         </DockPanel>
                     </ControlTemplate>
                 </TabControl.Template>
@@ -225,21 +359,8 @@
                 </TabItem>
             </TabControl>
 
-            <TextBlock x:Name="EmptyText" Grid.Column="0" Text="Geen opnames om te tonen" Visibility="Collapsed"
-                       Margin="18,164,16,0" VerticalAlignment="Top" Foreground="{StaticResource MutedBrush}" />
-
-            <!-- Not inside the TabControl: a screen reader finds only the tabs and their content there. -->
-            <StackPanel Grid.Column="0" Height="84" Margin="16,64,16,0" VerticalAlignment="Top">
-                <CheckBox x:Name="OnlyFavoritesBox" Content="Alleen favorieten" Style="{StaticResource FilterBox}"
-                          Checked="FilterButton_Changed" Unchecked="FilterButton_Changed" />
-                <CheckBox x:Name="ShowLiveRecordingsButton" Content="Livebeeld-opnames tonen"
-                          Style="{StaticResource FilterBox}"
-                          ToolTip="De camera neemt ook op zolang iemand het livebeeld bekijkt"
-                          Checked="FilterButton_Changed" Unchecked="FilterButton_Changed" />
-                <CheckBox x:Name="ShowHiddenButton" Content="Verborgen tonen" Style="{StaticResource FilterBox}"
-                          ToolTip="Ook de opnames tonen die je hebt verborgen"
-                          Checked="FilterButton_Changed" Unchecked="FilterButton_Changed" />
-            </StackPanel>
+            <TextBlock x:Name="EmptyText" Grid.Column="0" Visibility="Collapsed" Margin="18,0,16,24" VerticalAlignment="Bottom"
+                       TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
 
             <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="{StaticResource PanelBrush}" />
 
