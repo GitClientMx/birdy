@@ -14,6 +14,7 @@ public sealed class RecordingItem(StoredRecording stored) : INotifyPropertyChang
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    public bool IsHidden { get; set; } = stored.IsHidden;
     public Recording Recording => stored.Recording;
     public DateTime BeginTime => Recording.BeginTime;
     public string Day => BeginTime.ToString("dddd d MMMM yyyy", Dutch);

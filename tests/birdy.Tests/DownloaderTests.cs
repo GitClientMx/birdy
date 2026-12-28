@@ -1,4 +1,5 @@
 using birdy.Core;
+using Microsoft.Data.Sqlite;
 
 namespace birdy.Tests;
 
@@ -330,6 +331,44 @@ public sealed class DownloaderTests : IDisposable
 
             return Assert.Single(_library.GetRecordings(MediaType.Video)).Recording;
         }
+    }
+
+    [Fact]
+    public async Task KeepsARecordingHiddenWhenTheListIsUpdated()
+    {
+        var video = AddFile("[M]", Now.AddHours(-1), Video);
+        await CreateDownloader().RefreshAsync();
+
+        _library.SetHidden(video, true);
+        await CreateDownloader().RefreshAsync();
+        Assert.True(Assert.Single(_library.GetRecordings(MediaType.Video)).IsHidden);
+
+        _library.SetHidden(video, false);
+        Assert.False(Assert.Single(_library.GetRecordings(MediaType.Video)).IsHidden);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)] // An older birdy can set the version back, so the number says nothing about the columns.
+    public void OpensADatabaseFromBeforeHiding(int version)
+    {
+        var video = AddFile("[M]", Now.AddHours(-1), Video);
+        _library.Add([video]);
+        _library.SetFavorite(video, true);
+        using (var connection = new SqliteConnection($"Data Source={Path.Combine(_folder.Path, "birdy.db")};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = $"ALTER TABLE Recordings DROP COLUMN IsHidden; PRAGMA user_version = {version}";
+            command.ExecuteNonQuery();
+        }
+
+        _ = new RecordingLibrary(_folder.Path);
+        var reopened = new RecordingLibrary(_folder.Path);
+
+        Assert.Equal(new StoredRecording(video, Path: null, IsFavorite: true), Assert.Single(reopened.GetRecordings(MediaType.Video)));
+        reopened.SetHidden(video, true);
+        Assert.True(Assert.Single(reopened.GetRecordings(MediaType.Video)).IsHidden);
     }
 
     [Fact]
