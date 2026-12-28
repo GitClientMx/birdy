@@ -39,6 +39,9 @@ public sealed class DownloaderOptions
     /// <summary>The pause when the camera just woke up or has a recording that just ended, so birdy gets it before the camera sleeps.</summary>
     public TimeSpan SettlePause { get; init; } = TimeSpan.FromSeconds(1);
 
+    /// <summary>How long to stay connected at most after the camera woke up, to wait for the video of the bird.</summary>
+    public TimeSpan HoldTime { get; init; } = TimeSpan.FromSeconds(30);
+
     /// <summary>How far back the first list goes.</summary>
     public int HistoryInMonths { get; init; } = 24;
 
@@ -50,7 +53,8 @@ public sealed class DiskFullException() : Exception("There is not enough free sp
 
 /// <summary>
 /// Copies recordings from the camera to the library, and waits when the camera sleeps.
-/// The methods can be used at the same time; the camera gets one connection at a time.
+/// The methods can be used at the same time; the camera gets one connection at a time,
+/// and for a short while after it woke up one more that only keeps it awake.
 /// </summary>
 public sealed class Downloader(
     Camera camera, RecordingLibrary library, DownloaderOptions? options = null, TimeProvider? timeProvider = null)
@@ -72,6 +76,7 @@ public sealed class Downloader(
     private readonly SemaphoreSlim _listGate = new(1);
     private readonly Dictionary<Recording, DateTime> _settling = [];
     private Queue<(MediaType Media, DateTime Month)>? _history;
+    private DateTime _latestVideoEnd;
 
     /// <summary>Updates the list of recordings without downloading them. Waits until the camera is awake.</summary>
     public Task RefreshAsync(IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default)
@@ -109,43 +114,78 @@ public sealed class Downloader(
     public async Task RunAsync(
         IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default, bool onlyNew = false)
     {
-        DateTimeOffset? unreachableAt = null;
+        var wasAsleep = false;
+        DateTime? wokeAt = null;
+        DvripSession? held = null;
 
-        while (true)
+        try
         {
-            TimeSpan? wait = null;
-
-            try
+            while (true)
             {
-                var isSettling = await RunOnceAsync(progress, cancellationToken, onlyNew);
+                TimeSpan? wait = null;
 
-                // The bird that woke the camera may still be in front of it, and then its video is not in the list yet.
-                if (isSettling || _timeProvider.GetUtcNow() - unreachableAt < SettleTime)
+                try
                 {
-                    wait = _options.SettlePause;
+                    if (wasAsleep)
+                    {
+                        held = await camera.OpenSessionAsync(cancellationToken);
+                        wokeAt = LocalNow;
+                        wasAsleep = false;
+                    }
+
+                    if (held is not null)
+                    {
+                        await held.KeepAliveAsync(cancellationToken);
+                    }
+
+                    var isSettling = await RunOnceAsync(progress, cancellationToken, onlyNew);
+
+                    // The video of the bird that woke the camera is not in the list until the bird is gone.
+                    var isHolding = LocalNow - wokeAt < _options.HoldTime && _latestVideoEnd < wokeAt;
+
+                    if (isSettling || isHolding)
+                    {
+                        wait = _options.SettlePause;
+                    }
+
+                    if (!isHolding)
+                    {
+                        held?.Dispose();
+                        held = null;
+                    }
+                }
+                catch (CameraUnreachableException exception)
+                {
+                    progress?.Report(new DownloadStatus(DownloadState.Unreachable, Error: exception));
+                    held?.Dispose();
+                    held = null;
+                    wasAsleep = true;
+                    wait = _options.RetryInterval;
+                }
+                catch (CameraException exception) when (exception is not CameraLoginException)
+                {
+                    progress?.Report(new DownloadStatus(DownloadState.Failed, Error: exception));
+                    held?.Dispose();
+                    held = null;
+                }
+
+                if (wait is { } delay)
+                {
+                    await Task.Delay(delay, cancellationToken);
+                }
+                else
+                {
+                    wasAsleep = await SleepsWithinPauseAsync(cancellationToken);
                 }
             }
-            catch (CameraUnreachableException exception)
-            {
-                progress?.Report(new DownloadStatus(DownloadState.Unreachable, Error: exception));
-                unreachableAt = _timeProvider.GetUtcNow();
-                wait = _options.RetryInterval;
-            }
-            catch (CameraException exception) when (exception is not CameraLoginException)
-            {
-                progress?.Report(new DownloadStatus(DownloadState.Failed, Error: exception));
-            }
-
-            if (wait is { } delay)
-            {
-                await Task.Delay(delay, cancellationToken);
-            }
-            else if (await SleepsWithinPauseAsync(cancellationToken))
-            {
-                unreachableAt = _timeProvider.GetUtcNow();
-            }
+        }
+        finally
+        {
+            held?.Dispose();
         }
     }
+
+    private DateTime LocalNow => _timeProvider.GetLocalNow().DateTime;
 
     /// <summary>Waits for the pause after a round, or shorter when the camera falls asleep: the next bird can come at any time.</summary>
     private async Task<bool> SleepsWithinPauseAsync(CancellationToken cancellationToken)
@@ -168,7 +208,7 @@ public sealed class Downloader(
     /// <summary>
     /// Asks for new recordings and downloads everything that is missing, or with onlyNew
     /// only what the camera recorded today and yesterday because something moved.
-    /// Returns whether the camera has a recording that just ended, so more may follow soon.
+    /// Returns whether a video of movement is not complete yet, so it may follow soon.
     /// </summary>
     public async Task<bool> RunOnceAsync(
         IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default, bool onlyNew = false)
@@ -262,12 +302,13 @@ public sealed class Downloader(
     /// <summary>
     /// Asks for the recordings since the latest known one, and once per run also for all earlier months. The camera
     /// cannot tell an empty month from an error, so this way a month that was missed is found the next time.
-    /// Returns whether a recording of movement just ended.
+    /// Returns whether a video of movement is still growing or has to follow a photo.
     /// </summary>
     private async Task<bool> UpdateListAsync(
         bool withHistory, IProgress<DownloadStatus>? progress, CancellationToken cancellationToken)
     {
         var isSettling = false;
+        var latestPhotoEnd = DateTime.MinValue;
         await _listGate.WaitAsync(cancellationToken);
 
         try
@@ -325,10 +366,34 @@ public sealed class Downloader(
                     _cameraGate.Release();
                 }
 
+                var complete = found.Where(IsComplete).ToList();
+
+                if (media == MediaType.Video)
+                {
+                    _latestVideoEnd = complete.Where(recording => recording.Trigger == RecordingTrigger.Motion)
+                        .Select(recording => recording.EndTime).Append(_latestVideoEnd).Max();
+
+                    // The photo was listed first, and its video follows.
+                    isSettling = isSettling && _latestVideoEnd < latestPhotoEnd;
+                }
+
                 // Not when the clock of the camera is far ahead: then birdy would keep it awake.
-                isSettling |= found.Any(recording => recording.Trigger == RecordingTrigger.Motion
-                    && recording.EndTime > now - SettleTime && recording.EndTime <= now + SettleTime);
-                var added = library.Add(found.Where(IsComplete).ToList());
+                var recent = (media == MediaType.Photo ? found : found.Except(complete))
+                    .Where(recording => recording.Trigger == RecordingTrigger.Motion
+                        && recording.EndTime > now - SettleTime && recording.EndTime <= now + SettleTime)
+                    .ToList();
+
+                if (recent.Count > 0)
+                {
+                    isSettling = true;
+
+                    if (media == MediaType.Photo)
+                    {
+                        latestPhotoEnd = recent.Max(recording => recording.EndTime);
+                    }
+                }
+
+                var added = library.Add(complete);
                 progress?.Report(new DownloadStatus(DownloadState.Listing, Found: added.Count > 0 ? added : null));
             }
 

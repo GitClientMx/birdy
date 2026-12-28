@@ -529,6 +529,56 @@ public sealed class DownloaderTests : IDisposable
         Assert.Equal(video, Assert.Single(Downloaded(MediaType.Video)).Recording);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // No bird, or a video that never comes: not longer than the hold time.
+    public async Task StaysConnectedAfterWakingUntilTheVideoIsThere(bool hasVideo)
+    {
+        _fake.IsAsleep = true;
+        var time = new TestTime(Now);
+        using var source = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var options = new DownloaderOptions
+        {
+            ReservedSpace = 0,
+            RetryInterval = TimeSpan.FromMilliseconds(10),
+            PauseAfterRound = TimeSpan.FromHours(1),
+            SettlePause = TimeSpan.FromMilliseconds(10),
+        };
+        var rounds = 0;
+        var progress = new SynchronousProgress(status =>
+        {
+            if (status.State == DownloadState.Unreachable)
+            {
+                _fake.IsAsleep = false;
+            }
+
+            if (status.State == DownloadState.UpToDate)
+            {
+                Assert.True(_fake.OpenSessions >= 1);
+                time.Now += TimeSpan.FromSeconds(5);
+
+                if (++rounds == 2 && hasVideo)
+                {
+                    AddFile("[M]", Now.AddSeconds(-2), Video, end: Now.AddSeconds(8));
+                }
+            }
+        });
+
+        var run = new Downloader(new Camera(_fake.Options()), _library, options, time).RunAsync(progress, source.Token, onlyNew: true);
+
+        // The pause of an hour begins when the session is closed.
+        while (rounds < (hasVideo ? 4 : 6) || _fake.OpenSessions > 0)
+        {
+            await Task.Delay(10, source.Token);
+        }
+
+        await source.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+        Assert.Equal(hasVideo ? 4 : 6, rounds);
+        Assert.Equal(rounds, _fake.KeepAliveCount);
+        Assert.Equal(hasVideo ? 1 : 0, Downloaded(MediaType.Video).Count());
+    }
+
     [Fact]
     public async Task SeesTheNextBirdDuringThePauseAfterARound()
     {

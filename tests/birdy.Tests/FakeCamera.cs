@@ -16,6 +16,7 @@ public sealed class FakeCamera : IDisposable
     private TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private int _lastSessionId;
+    private int _openSessions;
 
     public FakeCamera()
     {
@@ -26,6 +27,11 @@ public sealed class FakeCamera : IDisposable
     public List<(Recording Recording, byte[] Content)> Files { get; } = [];
     public ConcurrentQueue<string> Actions { get; } = new();
     public int LoginCount => _lastSessionId;
+    public int KeepAliveCount { get; private set; }
+
+    /// <summary>How many sessions are open now.</summary>
+    public int OpenSessions => _openSessions;
+
     public bool IsAsleep { get; set; }
 
     /// <summary>How many downloads the camera breaks off before they start to work.</summary>
@@ -83,6 +89,7 @@ public sealed class FakeCamera : IDisposable
             return;
         }
 
+        Interlocked.Increment(ref _openSessions);
         var stream = client.GetStream();
         uint sessionId = 0;
         var hasDownloaded = false;
@@ -117,6 +124,11 @@ public sealed class FakeCamera : IDisposable
 
                         sessionId = (uint)Interlocked.Increment(ref _lastSessionId);
                         await ReplyAsync(1001, new JsonObject { ["Ret"] = 100, ["SessionID"] = $"0x{sessionId:x8}" });
+                        break;
+
+                    case 1006:
+                        KeepAliveCount++;
+                        await ReplyAsync(1007, new JsonObject { ["Ret"] = 100 });
                         break;
 
                     case 1440:
@@ -163,6 +175,10 @@ public sealed class FakeCamera : IDisposable
         }
         catch (Exception exception) when (exception is OperationCanceledException or IOException)
         {
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _openSessions);
         }
 
         Task ReplyAsync(ushort id, JsonObject answer) =>

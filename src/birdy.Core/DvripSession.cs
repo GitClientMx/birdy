@@ -19,6 +19,7 @@ public sealed class DvripSession : IDisposable
     private const ushort PlaybackClaim = 1424;
     private const ushort PlaybackData = 1426;
     private const ushort FileQuery = 1440;
+    private const ushort KeepAlive = 1006;
     private const int Ok = 100;
     private const long MaxFileLength = 1_000_000_000;
     private const string TimeFormat = "yyyy-MM-dd HH:mm:ss";
@@ -127,6 +128,10 @@ public sealed class DvripSession : IDisposable
 
         return file.ToArray();
     }
+
+    /// <summary>Tells the camera that this session is still in use. Does not wait for an answer.</summary>
+    public Task KeepAliveAsync(CancellationToken cancellationToken = default) =>
+        SendAsync(KeepAlive, new JsonObject { ["Name"] = "KeepAlive", ["SessionID"] = SessionIdText }, cancellationToken);
 
     public void Dispose() => _client.Dispose();
 
