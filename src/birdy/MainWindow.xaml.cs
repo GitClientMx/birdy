@@ -17,12 +17,19 @@ namespace birdy;
 /// </summary>
 public partial class MainWindow : Window
 {
+    private const string DefaultHint = "Kies links een video of foto";
+
+    // Long enough to walk through the list with the arrow keys without asking the camera for every recording.
+    private static readonly TimeSpan FetchDelay = TimeSpan.FromMilliseconds(300);
+
     private readonly CredentialStore _credentials = new();
     private ObservableCollection<RecordingItem> _videos = [];
     private ObservableCollection<RecordingItem> _photos = [];
     private AppSettings _settings = new();
     private RecordingLibrary? _library;
-    private CancellationTokenSource? _download;
+    private Downloader? _downloader;
+    private CancellationTokenSource? _refresh;
+    private CancellationTokenSource? _fetch;
     private RecordingItem? _shown;
 
     public MainWindow()
@@ -37,7 +44,8 @@ public partial class MainWindow : Window
     protected override void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
-        _download?.Cancel();
+        _refresh?.Cancel();
+        _fetch?.Cancel();
         VideoPanel.Shutdown();
     }
 
@@ -59,16 +67,17 @@ public partial class MainWindow : Window
     private void OpenLibrary()
     {
         _library = null;
+        _downloader = null;
         _videos = [];
         _photos = [];
 
         try
         {
             var library = new RecordingLibrary(_settings.LibraryFolder);
-            _videos = new(library.GetDownloaded(MediaType.Video).Select(stored => new RecordingItem(stored)));
-            _photos = new(library.GetDownloaded(MediaType.Photo).Select(stored => new RecordingItem(stored)));
+            _videos = new(library.GetRecordings(MediaType.Video).Select(stored => new RecordingItem(stored)));
+            _photos = new(library.GetRecordings(MediaType.Photo).Select(stored => new RecordingItem(stored)));
             _library = library;
-            SetStatus($"{_videos.Count} video's en {_photos.Count} foto's");
+            SetStatus(CountText());
         }
         catch (Exception exception) when (IsStorageError(exception))
         {
@@ -89,90 +98,85 @@ public partial class MainWindow : Window
         view.View.MoveCurrentToPosition(-1);
     }
 
-    private async void DownloadButton_Click(object sender, RoutedEventArgs e)
+    private Downloader? GetDownloader()
     {
-        if (_library is null || _settings.CameraHost.Length == 0 || _credentials.Load() is null)
+        if (_downloader is null && _library is not null && _settings.CameraHost.Length > 0 && _credentials.Load() is { } login)
+        {
+            _downloader = new Downloader(
+                new Camera(new CameraOptions
+                {
+                    Host = _settings.CameraHost,
+                    Port = _settings.CameraPort,
+                    UserName = login.UserName,
+                    Password = login.Password,
+                }),
+                _library);
+        }
+
+        return _downloader;
+    }
+
+    private async void RefreshButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (GetDownloader() is null)
         {
             ShowSettings();
         }
 
-        if (_library is null || _settings.CameraHost.Length == 0 || _credentials.Load() is not { } login)
+        if (GetDownloader() is not { } downloader)
         {
             return;
         }
 
-        var camera = new Camera(new CameraOptions
-        {
-            Host = _settings.CameraHost,
-            Port = _settings.CameraPort,
-            UserName = login.UserName,
-            Password = login.Password,
-        });
-        var downloader = new Downloader(camera, _library);
         var progress = new Progress<DownloadStatus>(ShowProgress);
         using var source = new CancellationTokenSource();
-        _download = source;
-        SetDownloading(true);
+        _refresh = source;
+        SetRefreshing(true);
         string status;
 
         try
         {
-            // On another thread, because the library reads and writes files without async.
-            await Task.Run(() => downloader.RunAsync(progress, source.Token));
-            status = "Gestopt";
+            await Task.Run(() => downloader.RefreshAsync(progress, source.Token));
+            status = $"Bijgewerkt om {DateTime.Now:HH:mm}: {CountText()}";
         }
         catch (OperationCanceledException)
         {
-            status = "Gestopt";
+            status = $"Gestopt: {CountText()}";
         }
-        catch (CameraLoginException)
+        catch (Exception exception) when (IsExpected(exception))
         {
-            status = "De camera weigert de inlognaam of het wachtwoord. Controleer ze bij Instellingen.";
-        }
-        catch (DiskFullException)
-        {
-            status = "Gestopt: er is minder dan 5 GB vrij op de schijf.";
-        }
-        catch (Exception exception) when (IsStorageError(exception))
-        {
-            status = $"Gestopt: opslaan lukt niet. {exception.Message}";
+            status = Describe(exception);
         }
 
-        _download = null;
-        SetDownloading(false);
+        _refresh = null;
+        SetRefreshing(false);
         SetStatus(status);
     }
 
     private void ShowProgress(DownloadStatus status)
     {
-        if (status.Saved is { } saved)
+        foreach (var recording in status.Found ?? [])
         {
-            (saved.Recording.Media == MediaType.Video ? _videos : _photos).Add(new RecordingItem(saved));
+            (recording.Media == MediaType.Video ? _videos : _photos)
+                .Add(new RecordingItem(new StoredRecording(recording, Path: null, IsFavorite: false)));
         }
 
         // A report can still arrive after stopping.
-        if (_download is null || _download.IsCancellationRequested)
+        if (_refresh is { IsCancellationRequested: false })
         {
-            return;
+            SetStatus(status.State == DownloadState.Unreachable
+                ? "De camera slaapt of is niet bereikbaar. birdy blijft het proberen…"
+                : $"Lijst met opnames opvragen… {CountText()}");
         }
-
-        SetStatus(status.State switch
-        {
-            DownloadState.Listing => "Lijst met opnames opvragen…",
-            DownloadState.Downloading => $"Ophalen: {status.Completed} van {status.Total}",
-            DownloadState.UpToDate when status.Completed < status.Total =>
-                $"{status.Completed} van {status.Total} opgehaald, de rest wordt later opnieuw geprobeerd",
-            DownloadState.UpToDate => $"Bijgewerkt om {DateTime.Now:HH:mm}",
-            DownloadState.Unreachable => "De camera slaapt of is niet bereikbaar. birdy blijft het proberen…",
-            _ => $"De camera gaf een fout, birdy probeert het later opnieuw. {status.Error?.Message}",
-        });
     }
+
+    private string CountText() => $"{_videos.Count} video's en {_photos.Count} foto's";
 
     private void StopButton_Click(object sender, RoutedEventArgs e)
     {
         StopButton.IsEnabled = false;
         SetStatus("Stoppen…");
-        _download?.Cancel();
+        _refresh?.Cancel();
     }
 
     private void FavoriteButton_Changed(object sender, RoutedEventArgs e)
@@ -234,28 +238,108 @@ public partial class MainWindow : Window
         }
 
         _shown = item;
-        PhotoImage.Source = null;
+        _fetch?.Cancel();
+        ShowHint(DefaultHint);
+
+        if (item is null)
+        {
+            return;
+        }
+
+        if (File.Exists(item.Path))
+        {
+            ShowFile(item.Recording.Media, item.Path);
+        }
+        else
+        {
+            _ = FetchAsync(item);
+        }
+    }
+
+    /// <summary>Downloads a recording and shows it, unless another one is selected in the meantime.</summary>
+    private async Task FetchAsync(RecordingItem item)
+    {
+        using var source = new CancellationTokenSource();
+        _fetch = source;
+        ShowHint("Ophalen van de camera…");
+
+        try
+        {
+            await Task.Delay(FetchDelay, source.Token);
+
+            if (GetDownloader() is not { } downloader)
+            {
+                ShowHint("Vul eerst het adres en de inloggegevens van de camera in bij Instellingen.");
+                return;
+            }
+
+            var progress = new Progress<DownloadStatus>(status =>
+            {
+                if (_fetch == source)
+                {
+                    ShowHint(status.State == DownloadState.Unreachable
+                        ? "De camera slaapt of is niet bereikbaar.\nMaak hem wakker met het livebeeld in de app van de camera, dan haalt birdy deze opname op."
+                        : "Ophalen van de camera…");
+                }
+            });
+
+            // On another thread, because the library reads and writes files without async.
+            var saved = await Task.Run(() => downloader.DownloadAsync(item.Recording, progress, source.Token));
+            item.Path = saved.Path;
+
+            if (_fetch == source)
+            {
+                _fetch = null; // A late report must not cover the recording.
+                ShowFile(item.Recording.Media, item.Path!);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            if (_fetch == source)
+            {
+                _fetch = null;
+                ShowHint(Describe(exception));
+            }
+        }
+        finally
+        {
+            if (_fetch == source)
+            {
+                _fetch = null;
+            }
+        }
+    }
+
+    private void ShowHint(string text)
+    {
         VideoPanel.Stop();
-        var isVideo = item?.Recording.Media == MediaType.Video;
+        PhotoImage.Source = null;
+        HintText.Text = text;
+        VideoPanel.Visibility = Visibility.Hidden;
+        PhotoImage.Visibility = Visibility.Collapsed;
+        HintText.Visibility = Visibility.Visible;
+    }
 
-        if (item is not null && !File.Exists(item.Path))
+    private void ShowFile(MediaType media, string path)
+    {
+        if (media == MediaType.Video)
         {
-            SetStatus($"Het bestand is niet gevonden: {item.Path}");
-            item = null;
+            VideoPanel.Play(path);
+            VideoPanel.Visibility = Visibility.Visible;
+        }
+        else if (ShowPhoto(path))
+        {
+            PhotoImage.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            return;
         }
 
-        if (item is not null && isVideo)
-        {
-            VideoPanel.Play(item.Path);
-        }
-        else if (item is not null)
-        {
-            item = ShowPhoto(item.Path) ? item : null;
-        }
-
-        VideoPanel.Visibility = item is not null && isVideo ? Visibility.Visible : Visibility.Hidden;
-        PhotoImage.Visibility = item is not null && !isVideo ? Visibility.Visible : Visibility.Collapsed;
-        HintText.Visibility = item is null ? Visibility.Visible : Visibility.Collapsed;
+        HintText.Visibility = Visibility.Collapsed;
     }
 
     private bool ShowPhoto(string path)
@@ -273,20 +357,31 @@ public partial class MainWindow : Window
         }
         catch (Exception exception) when (exception is IOException or NotSupportedException or FileFormatException)
         {
-            SetStatus($"De foto is niet te openen: {exception.Message}");
+            ShowHint($"De foto is niet te openen: {exception.Message}");
 
             return false;
         }
     }
 
-    private void SetDownloading(bool isDownloading)
+    private void SetRefreshing(bool isRefreshing)
     {
-        DownloadButton.IsEnabled = !isDownloading;
-        StopButton.IsEnabled = isDownloading;
-        SettingsButton.IsEnabled = !isDownloading;
+        RefreshButton.IsEnabled = !isRefreshing;
+        StopButton.IsEnabled = isRefreshing;
+        SettingsButton.IsEnabled = !isRefreshing;
     }
 
     private void SetStatus(string text) => StatusText.Content = text;
+
+    private static string Describe(Exception exception) => exception switch
+    {
+        CameraLoginException => "De camera weigert de inlognaam of het wachtwoord. Controleer ze bij Instellingen.",
+        CameraException => $"De camera gaf een fout. {exception.Message}",
+        DiskFullException => "Er is minder dan 5 GB vrij op de schijf.",
+        _ => $"Opslaan lukt niet. {exception.Message}",
+    };
+
+    private static bool IsExpected(Exception exception) =>
+        exception is CameraException or DiskFullException || IsStorageError(exception);
 
     private static bool IsStorageError(Exception exception) =>
         exception is IOException or UnauthorizedAccessException or SqliteException or ArgumentException or NotSupportedException;
