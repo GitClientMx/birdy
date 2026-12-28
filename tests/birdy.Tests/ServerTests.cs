@@ -99,6 +99,30 @@ public sealed class ServerTests : IDisposable
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
     }
 
+    [Fact]
+    public async Task TheClientReadsTheListAndSetsAFavorite()
+    {
+        var recording = Motion(Now.AddHours(-1));
+        _library.Add([recording]);
+        var client = new ServerClient(_client);
+
+        await client.SetFavoriteAsync(recording.FileName, true);
+        var recordings = await client.GetRecordingsAsync(MediaType.Video);
+
+        Assert.True(Assert.Single(recordings).IsFavorite);
+    }
+
+    [Fact]
+    public async Task TheClientHasNoFileYetAndIsToldToWakeTheCamera()
+    {
+        var recording = Motion(Now.AddHours(-1));
+        _library.Add([recording]);
+        var client = new ServerClient(_client);
+
+        Assert.Null(await client.GetFileAsync(recording.FileName));
+        Assert.False(await client.RequestDownloadAsync(recording.FileName));
+    }
+
     private static Recording Motion(DateTime begin) => new(
         $"/idea0/{begin:yyyy-MM-dd}/001/{begin:HH.mm.ss}[M][@d7e][0].h264", MediaType.Video, begin, begin.AddSeconds(8), 1);
 }
