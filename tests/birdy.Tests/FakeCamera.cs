@@ -26,7 +26,11 @@ public sealed class FakeCamera : IDisposable
     public List<(Recording Recording, byte[] Content)> Files { get; } = [];
     public ConcurrentQueue<string> Actions { get; } = new();
     public int LoginCount => _lastSessionId;
-    public bool DropDuringDownload { get; init; }
+    public bool IsAsleep { get; set; }
+
+    /// <summary>How many downloads the camera breaks off before they start to work.</summary>
+    public int DownloadsToDrop { get; set; }
+
     public bool StaySilent { get; init; }
     public int? RefuseQueryAfterPages { get; init; }
 
@@ -63,6 +67,12 @@ public sealed class FakeCamera : IDisposable
     private async Task ServeAsync(TcpClient client)
     {
         using var _ = client;
+
+        if (IsAsleep)
+        {
+            return;
+        }
+
         var stream = client.GetStream();
         uint sessionId = 0;
         var hasDownloaded = false;
@@ -127,8 +137,9 @@ public sealed class FakeCamera : IDisposable
                             {
                                 await SendAsync(1426, chunk);
 
-                                if (DropDuringDownload)
+                                if (DownloadsToDrop > 0)
                                 {
+                                    DownloadsToDrop--;
                                     return;
                                 }
                             }
