@@ -65,8 +65,11 @@ public sealed class ThumbnailMaker(RecordingLibrary library, string ffmpeg)
                 "-nostdin", "-y",
                 "-ss", seconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture),
                 "-i", video,
+                "-an",
                 "-frames:v", "1",
                 "-vf", $"scale={Width}:-2",
+                // Force the image format: the temporary name ends in .part, so ffmpeg cannot guess it.
+                "-f", "mjpeg",
                 temporary,
             },
             UseShellExecute = false,
