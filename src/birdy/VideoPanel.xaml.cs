@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using LibVLCSharp.Shared;
@@ -145,7 +146,10 @@ public partial class VideoPanel : UserControl
 
         var hasEnded = state == VLCState.Ended;
         var length = Math.Max(player.Length, 0);
-        PlayButton.Content = hasEnded ? "Opnieuw" : state == VLCState.Paused ? "Afspelen" : "Pauze";
+        var action = hasEnded ? "Opnieuw" : state == VLCState.Paused ? "Afspelen" : "Pauze";
+        PlayButton.Tag = FindResource(action == "Pauze" ? "PauseIcon" : "PlayIcon");
+        PlayButton.ToolTip = action;
+        AutomationProperties.SetName(PlayButton, action);
         TimeText.Text = state == VLCState.Error
             ? "Niet af te spelen"
             : $"{Format(hasEnded ? length : Math.Max(player.Time, 0))} / {Format(length)}";

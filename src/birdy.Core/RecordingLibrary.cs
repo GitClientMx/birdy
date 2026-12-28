@@ -193,8 +193,20 @@ public sealed class RecordingLibrary
     }
 
     /// <summary>Remembers that the file is no longer on this computer, so it can be downloaded again.</summary>
-    public void MarkRemoved(Recording recording) =>
+    public void MarkRemoved(Recording recording)
+    {
         Execute("UPDATE Recordings SET Path = NULL WHERE FileName = $fileName", ("$fileName", recording.FileName));
+        var thumbnail = ThumbnailPath(recording);
+
+        if (File.Exists(thumbnail))
+        {
+            File.Delete(thumbnail);
+        }
+    }
+
+    /// <summary>Where the small image of a video is kept, because making it takes a while.</summary>
+    public string ThumbnailPath(Recording recording) =>
+        Path.Combine(_folder, "thumbnails", Path.ChangeExtension(RelativePath(recording), "jpg"));
 
     public void SetFavorite(Recording recording, bool isFavorite) =>
         Execute(

@@ -311,6 +311,21 @@ public sealed class DownloaderTests : IDisposable
     }
 
     [Fact]
+    public void RemovesTheThumbnailTogetherWithTheFile()
+    {
+        var video = AddFile("[M]", Now.AddHours(-1), Video);
+        var thumbnail = _library.ThumbnailPath(video);
+        Directory.CreateDirectory(Path.GetDirectoryName(thumbnail)!);
+        File.WriteAllText(thumbnail, "image");
+
+        _library.MarkRemoved(video);
+        _library.MarkRemoved(video);
+
+        Assert.StartsWith(_folder.Path, thumbnail);
+        Assert.False(File.Exists(thumbnail));
+    }
+
+    [Fact]
     public async Task DownloadsARemovedFileAgainAndKeepsTheFavorite()
     {
         var video = AddFile("[M]", Now.AddHours(-1), Video);
