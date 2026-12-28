@@ -39,12 +39,6 @@ public sealed class DownloaderOptions
     /// <summary>The pause when the camera has a recording that just ended, so birdy gets it before the camera sleeps.</summary>
     public TimeSpan SettlePause { get; init; } = TimeSpan.FromSeconds(20);
 
-    /// <summary>
-    /// Makes <see cref="Downloader.RunAsync"/> download only what the camera recorded today and yesterday
-    /// because something moved, instead of everything.
-    /// </summary>
-    public bool OnlyNew { get; init; }
-
     /// <summary>How far back the first list goes.</summary>
     public int HistoryInMonths { get; init; } = 24;
 
@@ -106,8 +100,10 @@ public sealed class Downloader(
     /// <summary>
     /// Keeps downloading until it is cancelled. Stops with an exception when waiting does not help:
     /// a refused login (more tries could lock the account), a full disk or a folder that cannot be written.
+    /// For onlyNew, see <see cref="RunOnceAsync"/>.
     /// </summary>
-    public async Task RunAsync(IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default)
+    public async Task RunAsync(
+        IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default, bool onlyNew = false)
     {
         while (true)
         {
@@ -115,7 +111,7 @@ public sealed class Downloader(
 
             try
             {
-                if (await RunOnceAsync(progress, cancellationToken))
+                if (await RunOnceAsync(progress, cancellationToken, onlyNew))
                 {
                     wait = _options.SettlePause;
                 }
@@ -135,15 +131,17 @@ public sealed class Downloader(
     }
 
     /// <summary>
-    /// Asks for new recordings and downloads everything that is missing.
+    /// Asks for new recordings and downloads everything that is missing, or with onlyNew
+    /// only what the camera recorded today and yesterday because something moved.
     /// Returns whether the camera has a recording that just ended, which is for the next time.
     /// </summary>
-    public async Task<bool> RunOnceAsync(IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<bool> RunOnceAsync(
+        IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default, bool onlyNew = false)
     {
         progress?.Report(new DownloadStatus(DownloadState.Listing));
-        var isSettling = await UpdateListAsync(withHistory: !_options.OnlyNew, progress, cancellationToken);
+        var isSettling = await UpdateListAsync(withHistory: !onlyNew, progress, cancellationToken);
 
-        var pending = library.GetPending().Where(recording => !_options.OnlyNew || IsNew(recording)).ToList();
+        var pending = library.GetPending().Where(recording => !onlyNew || IsNew(recording)).ToList();
         var completed = 0;
         var failuresInARow = 0;
 

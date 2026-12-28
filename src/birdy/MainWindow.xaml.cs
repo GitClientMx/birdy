@@ -114,7 +114,7 @@ public partial class MainWindow : Window
     {
         if (_downloader is null && _library is not null && GetCameraOptions() is { } options)
         {
-            _downloader = new Downloader(new Camera(options), _library, new DownloaderOptions { OnlyNew = true });
+            _downloader = new Downloader(new Camera(options), _library);
         }
 
         return _downloader;
@@ -171,6 +171,14 @@ public partial class MainWindow : Window
     private void DownloadNewButton_Click(object sender, RoutedEventArgs e)
     {
         var isOn = DownloadNewButton.IsChecked == true;
+
+        if (isOn && GetDownloader() is null)
+        {
+            ShowSettings();
+            isOn = GetDownloader() is not null;
+            DownloadNewButton.IsChecked = isOn; // Without a camera the choice stays off.
+        }
+
         _settings = _settings with { DownloadNew = isOn };
         _downloadNew?.Cancel();
 
@@ -183,18 +191,13 @@ public partial class MainWindow : Window
             SetStatus($"De keuze is niet te bewaren: {exception.Message}");
         }
 
-        if (!isOn)
+        if (isOn)
         {
-            SetStatus(CountText());
-        }
-        else if (GetDownloader() is null)
-        {
-            ShowSettings(); // Saving the settings also starts the download.
-            DownloadNewButton.IsChecked = _downloadNew is not null;
+            _ = DownloadNewAsync();
         }
         else
         {
-            _ = DownloadNewAsync();
+            SetStatus(CountText());
         }
     }
 
@@ -223,7 +226,7 @@ public partial class MainWindow : Window
 
         try
         {
-            await Task.Run(() => downloader.RunAsync(progress, source.Token));
+            await Task.Run(() => downloader.RunAsync(progress, source.Token, onlyNew: true));
         }
         catch (OperationCanceledException)
         {
@@ -232,7 +235,7 @@ public partial class MainWindow : Window
         {
             if (_downloadNew == source)
             {
-                DownloadNewButton.IsChecked = false;
+                DownloadNewButton.IsChecked = false; // The saved choice stays on, so birdy tries again at the next start.
                 SetStatus($"{Describe(exception)} Nieuwe opnames ophalen is gestopt.");
             }
         }

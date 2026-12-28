@@ -343,7 +343,7 @@ public sealed class DownloaderTests : IDisposable
         AddFile("[M]", Now.Date.AddDays(-1).AddSeconds(-1), Video);
         AddFile("[M]", Now.AddDays(-20), Video);
 
-        await CreateDownloader(onlyNew: true).RunOnceAsync();
+        await CreateDownloader().RunOnceAsync(onlyNew: true);
 
         Assert.Equal([today, yesterday], Downloaded(MediaType.Video).Select(item => item.Recording));
         Assert.Equal(photo, Assert.Single(Downloaded(MediaType.Photo)).Recording);
@@ -353,13 +353,28 @@ public sealed class DownloaderTests : IDisposable
     }
 
     [Fact]
+    public async Task DownloadsEverythingWithTheSameDownloaderAfterOnlyNew()
+    {
+        AddFile("[M]", Now.AddHours(-1), Video);
+        AddFile("[R]", Now.AddHours(-3), Video);
+        AddFile("[M]", Now.AddDays(-20), Video);
+        var downloader = CreateDownloader();
+
+        await downloader.RunOnceAsync(onlyNew: true);
+        Assert.Single(Downloaded(MediaType.Video));
+
+        await downloader.RunOnceAsync();
+        Assert.Equal(3, Downloaded(MediaType.Video).Count());
+    }
+
+    [Fact]
     public async Task ListsWhatWasRecordedWhileTheComputerWasOffWithoutDownloadingIt()
     {
         var known = AddFile("[M]", Now.AddDays(-6), Video);
         var missed = AddFile("[M]", Now.AddDays(-4), Video);
         _library.Add([known]);
 
-        await CreateDownloader(onlyNew: true).RunOnceAsync();
+        await CreateDownloader().RunOnceAsync(onlyNew: true);
 
         Assert.Equal([missed, known], _library.GetRecordings(MediaType.Video).Select(item => item.Recording));
         Assert.Equal(0, DownloadCount);
@@ -373,9 +388,9 @@ public sealed class DownloaderTests : IDisposable
         _library.Add([removed, hidden]);
         _library.MarkRemoved(removed);
         _library.SetHidden(hidden, true);
-        var downloader = CreateDownloader(onlyNew: true);
+        var downloader = CreateDownloader();
 
-        await downloader.RunOnceAsync();
+        await downloader.RunOnceAsync(onlyNew: true);
         Assert.Equal(0, DownloadCount);
 
         await downloader.DownloadAsync(removed);
@@ -388,7 +403,7 @@ public sealed class DownloaderTests : IDisposable
         var first = AddFile("[M]", Now.AddHours(-1), Video);
         var second = AddFile("[M]", Now.AddHours(-2), Video);
 
-        await CreateDownloader(onlyNew: true).RunOnceAsync(new SynchronousProgress(status =>
+        await CreateDownloader().RunOnceAsync(onlyNew: true, progress: new SynchronousProgress(status =>
         {
             if (status.Saved is not null)
             {
@@ -408,7 +423,6 @@ public sealed class DownloaderTests : IDisposable
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var options = new DownloaderOptions
         {
-            OnlyNew = true,
             ReservedSpace = 0,
             PauseAfterRound = TimeSpan.FromHours(1),
             SettlePause = TimeSpan.FromMilliseconds(10),
@@ -427,7 +441,7 @@ public sealed class DownloaderTests : IDisposable
         });
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => new Downloader(new Camera(_fake.Options()), _library, options, time).RunAsync(progress, source.Token));
+            () => new Downloader(new Camera(_fake.Options()), _library, options, time).RunAsync(progress, source.Token, onlyNew: true));
 
         Assert.Equal(video, Assert.Single(Downloaded(MediaType.Video)).Recording);
     }
@@ -498,16 +512,15 @@ public sealed class DownloaderTests : IDisposable
 
     private int DownloadCount => _fake.Actions.Count(action => action == "DownloadStart");
 
-    private static DownloaderOptions FastOptions(long reservedSpace = 0, bool onlyNew = false) => new()
+    private static DownloaderOptions FastOptions(long reservedSpace = 0) => new()
     {
         RetryInterval = TimeSpan.FromMilliseconds(10),
         PauseAfterRound = TimeSpan.FromMilliseconds(10),
         ReservedSpace = reservedSpace,
-        OnlyNew = onlyNew,
     };
 
-    private Downloader CreateDownloader(long reservedSpace = 0, TimeProvider? time = null, bool onlyNew = false) =>
-        new(new Camera(_fake.Options()), _library, FastOptions(reservedSpace, onlyNew), time ?? new TestTime(Now));
+    private Downloader CreateDownloader(long reservedSpace = 0, TimeProvider? time = null) =>
+        new(new Camera(_fake.Options()), _library, FastOptions(reservedSpace), time ?? new TestTime(Now));
 
     private Recording AddFile(
         string tag, DateTime begin, byte[] content, MediaType media = MediaType.Video, DateTime? end = null,
