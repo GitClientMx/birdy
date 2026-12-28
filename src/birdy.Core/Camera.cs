@@ -1,8 +1,30 @@
+using System.Net.Sockets;
+
 namespace birdy.Core;
 
 /// <summary>Reads recordings from the SD card of the camera. Never changes or deletes anything on it.</summary>
 public sealed class Camera(CameraOptions options)
 {
+    /// <summary>Whether the camera is awake. Only connects, without a login: that does not keep the camera awake.</summary>
+    public async Task<bool> IsAwakeAsync(CancellationToken cancellationToken = default)
+    {
+        using var client = new TcpClient();
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        source.CancelAfter(options.ConnectTimeout);
+
+        try
+        {
+            await client.ConnectAsync(options.Host, options.Port, source.Token);
+
+            return true;
+        }
+        catch (Exception exception) when (exception is SocketException
+            || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return false;
+        }
+    }
+
     /// <summary>Lists the recordings that begin in the given period, oldest first.</summary>
     public async Task<IReadOnlyList<Recording>> ListAsync(
         MediaType media, DateTime from, DateTime to, CancellationToken cancellationToken = default)

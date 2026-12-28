@@ -13,7 +13,7 @@ public sealed class FakeCamera : IDisposable
     public const string UserName = "test-user";
     public const string Password = "test-password";
 
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private int _lastSessionId;
 
@@ -43,6 +43,16 @@ public sealed class FakeCamera : IDisposable
         ConnectTimeout = TimeSpan.FromSeconds(5),
         ResponseTimeout = StaySilent ? TimeSpan.FromMilliseconds(200) : TimeSpan.FromSeconds(5),
     };
+
+    /// <summary>Closes the port, as the real camera does when it sleeps.</summary>
+    public void ClosePort() => _listener.Stop();
+
+    public void OpenPort(int port)
+    {
+        _listener = new TcpListener(IPAddress.Loopback, port);
+        _listener.Start();
+        _ = AcceptAsync();
+    }
 
     public void Dispose()
     {
