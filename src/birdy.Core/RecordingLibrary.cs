@@ -171,6 +171,10 @@ public sealed class RecordingLibrary
         return new StoredRecording(recording, Path.Combine(_folder, path), IsFavorite: false);
     }
 
+    /// <summary>Remembers that the file is no longer on this computer, so it can be downloaded again.</summary>
+    public void MarkRemoved(Recording recording) =>
+        Execute("UPDATE Recordings SET Path = NULL WHERE FileName = $fileName", ("$fileName", recording.FileName));
+
     public void SetFavorite(Recording recording, bool isFavorite) =>
         Execute(
             "UPDATE Recordings SET IsFavorite = $favorite WHERE FileName = $fileName",

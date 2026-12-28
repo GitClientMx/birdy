@@ -67,24 +67,31 @@ public sealed class Downloader(
     private Queue<(MediaType Media, DateTime Month)>? _history;
 
     /// <summary>Updates the list of recordings without downloading them. Waits until the camera is awake.</summary>
-    public Task RefreshAsync(IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default) =>
-        RetryWhileUnreachableAsync(async () =>
+    public Task RefreshAsync(IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default)
+    {
+        // Not at every try: until the camera answers, the last report has to stay that it is unreachable.
+        progress?.Report(new DownloadStatus(DownloadState.Listing));
+
+        return RetryWhileUnreachableAsync(async () =>
         {
             await UpdateListAsync(progress, cancellationToken);
             progress?.Report(new DownloadStatus(DownloadState.UpToDate));
 
             return true;
         }, progress, cancellationToken);
+    }
 
     /// <summary>Downloads one recording. Waits until the camera is awake.</summary>
     public Task<StoredRecording> DownloadAsync(
-        Recording recording, IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default) =>
-        RetryWhileUnreachableAsync(() =>
-        {
-            progress?.Report(new DownloadStatus(DownloadState.Downloading, 0, 1));
+        Recording recording, IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default)
+    {
+        progress?.Report(new DownloadStatus(DownloadState.Downloading, 0, 1));
 
-            return FetchAsync(recording, progress is null ? null : new PercentProgress(recording, progress), cancellationToken);
-        }, progress, cancellationToken);
+        return RetryWhileUnreachableAsync(
+            () => FetchAsync(recording, progress is null ? null : new PercentProgress(recording, progress), cancellationToken),
+            progress,
+            cancellationToken);
+    }
 
     /// <summary>
     /// Keeps downloading until it is cancelled. Stops with an exception when waiting does not help:
@@ -117,6 +124,7 @@ public sealed class Downloader(
     /// <summary>Asks for new recordings and downloads everything that is missing.</summary>
     public async Task RunOnceAsync(IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default)
     {
+        progress?.Report(new DownloadStatus(DownloadState.Listing));
         await UpdateListAsync(progress, cancellationToken);
 
         var pending = library.GetPending();
@@ -195,7 +203,6 @@ public sealed class Downloader(
     /// </summary>
     private async Task UpdateListAsync(IProgress<DownloadStatus>? progress, CancellationToken cancellationToken)
     {
-        progress?.Report(new DownloadStatus(DownloadState.Listing));
         await _listGate.WaitAsync(cancellationToken);
 
         try
@@ -239,11 +246,7 @@ public sealed class Downloader(
                 }
 
                 var added = library.Add(found.Where(recording => recording.EndTime <= now - SettleTime));
-
-                if (added.Count > 0)
-                {
-                    progress?.Report(new DownloadStatus(DownloadState.Listing, Found: added));
-                }
+                progress?.Report(new DownloadStatus(DownloadState.Listing, Found: added.Count > 0 ? added : null));
             }
         }
         finally

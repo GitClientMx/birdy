@@ -62,10 +62,13 @@ public partial class VideoPanel : UserControl
         _timer.Start();
     }
 
-    public void Stop()
+    /// <summary>The task ends when the player has let go of the file.</summary>
+    public Task Stop()
     {
         _timer.Stop();
         Run(player => player.Stop());
+
+        return _commands;
     }
 
     public void Shutdown()

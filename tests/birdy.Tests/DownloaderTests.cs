@@ -249,6 +249,29 @@ public sealed class DownloaderTests : IDisposable
         Assert.Equal([0, 24, 48, 73, 97, 100], percents);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task KeepsReportingUnreachableUntilTheCameraAnswers(bool isRefresh)
+    {
+        var video = AddFile("[M]", Now.AddHours(-1), Video);
+        _library.Add([video]);
+        _fake.IsAsleep = true;
+        var states = new List<DownloadState>();
+        var progress = new SynchronousProgress(status =>
+        {
+            states.Add(status.State);
+            _fake.IsAsleep = states.Count(state => state == DownloadState.Unreachable) < 3;
+        });
+        var downloader = CreateDownloader();
+
+        await (isRefresh ? downloader.RefreshAsync(progress) : downloader.DownloadAsync(video, progress));
+
+        Assert.Equal(Enumerable.Repeat(DownloadState.Unreachable, 3), states.Skip(1).Take(3));
+        Assert.DoesNotContain(DownloadState.Unreachable, states.Skip(4));
+        Assert.Equal(isRefresh ? DownloadState.Listing : DownloadState.Downloading, states[4]);
+    }
+
     [Fact]
     public async Task CancellingADownloadLeavesTheCameraFreeForTheNext()
     {
@@ -284,6 +307,29 @@ public sealed class DownloaderTests : IDisposable
 
         Assert.Equal(video, Assert.Single(saved).Recording);
         Assert.Equal(Downloaded(MediaType.Video), saved);
+    }
+
+    [Fact]
+    public async Task DownloadsARemovedFileAgainAndKeepsTheFavorite()
+    {
+        var video = AddFile("[M]", Now.AddHours(-1), Video);
+        var downloader = CreateDownloader();
+        var saved = await downloader.DownloadAsync(await ListOneAsync(downloader));
+        _library.SetFavorite(video, true);
+        File.Delete(saved.Path!);
+
+        _library.MarkRemoved(video);
+
+        Assert.Equal(new StoredRecording(video, Path: null, IsFavorite: true), Assert.Single(_library.GetRecordings(MediaType.Video)));
+        await downloader.DownloadAsync(video);
+        Assert.True(File.Exists(Assert.Single(Downloaded(MediaType.Video)).Path));
+
+        async Task<Recording> ListOneAsync(Downloader source)
+        {
+            await source.RefreshAsync();
+
+            return Assert.Single(_library.GetRecordings(MediaType.Video)).Recording;
+        }
     }
 
     [Fact]
