@@ -191,11 +191,7 @@ public partial class MainWindow : Window
     {
         if (LiveButton.IsChecked != true)
         {
-            if (_live is not null)
-            {
-                StopLive();
-                ShowHint(DefaultHint);
-            }
+            StopLive();
         }
         else if (_live is null)
         {
@@ -222,6 +218,7 @@ public partial class MainWindow : Window
         ShowHint("Livebeeld starten…");
         using var source = new CancellationTokenSource();
         _live = source;
+        LiveButton.IsChecked = true; // Saving the settings turned it off.
 
         try
         {
@@ -253,18 +250,23 @@ public partial class MainWindow : Window
 
     private void StopLive()
     {
-        var live = _live;
+        if (_live is not { } live)
+        {
+            return;
+        }
+
         _live = null;
 
         // After the server started, the source is disposed and there is nothing left to cancel.
         if (_liveServer is null)
         {
-            live?.Cancel();
+            live.Cancel();
         }
 
         _liveServer?.Dispose();
         _liveServer = null;
         LiveButton.IsChecked = false;
+        ShowHint(DefaultHint); // Also stops the player, so it does not report that the stream ended.
     }
 
     private void VideoPanel_LiveStarted(object? sender, EventArgs e)
@@ -276,11 +278,15 @@ public partial class MainWindow : Window
     // The camera is often away for a few seconds, also when it is awake, so keep trying until the user stops.
     private async void VideoPanel_LiveEnded(object? sender, EventArgs e)
     {
-        var server = _liveServer;
+        if (_liveServer is not { } server)
+        {
+            return;
+        }
+
         ShowHint("De camera slaapt of is niet bereikbaar.\nbirdy blijft het proberen. Duurt het lang, maak hem dan wakker met de app van de camera.");
         await Task.Delay(LiveRetryDelay);
 
-        if (server is not null && _liveServer == server)
+        if (_liveServer == server)
         {
             VideoPanel.PlayLive(server.Address);
         }
@@ -347,14 +353,18 @@ public partial class MainWindow : Window
 
         _shown = item;
         _fetch?.Cancel();
+
+        if (item is not null)
+        {
+            StopLive();
+        }
+
         ShowHint(DefaultHint);
 
         if (item is null)
         {
             return;
         }
-
-        StopLive();
 
         if (File.Exists(item.Path))
         {
