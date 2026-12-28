@@ -18,6 +18,7 @@ public partial class SettingsWindow : Window
         HostBox.Text = settings.CameraHost;
         PortBox.Text = settings.CameraPort.ToString();
         FolderBox.Text = settings.LibraryFolder;
+        ServerBox.Text = settings.ServerAddress;
         Go2RtcBox.Text = settings.Go2RtcPath;
 
         if (credentials.Load() is { } login)
@@ -71,11 +72,21 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        var server = ServerBox.Text.Trim();
+        var withScheme = server.Contains("://", StringComparison.Ordinal) ? server : "http://" + server;
+
+        if (server.Length > 0 && !Uri.TryCreate(withScheme, UriKind.Absolute, out _))
+        {
+            ErrorText.Text = "Het serveradres klopt niet. Gebruik iets als http://192.168.1.16:8080.";
+            return;
+        }
+
         var settings = Settings with
         {
             CameraHost = HostBox.Text.Trim(),
             CameraPort = port,
             LibraryFolder = FolderBox.Text.Trim(),
+            ServerAddress = server,
             Go2RtcPath = go2RtcPath,
         };
 

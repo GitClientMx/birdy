@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -35,6 +36,8 @@ public partial class MainWindow : Window
     private RecordingLibrary? _library;
     private Downloader? _downloader;
     private ThumbnailLoader? _thumbnails;
+    private ServerBackend? _server;
+    private CancellationTokenSource? _serverPoll;
     private CancellationTokenSource? _refresh;
     private CancellationTokenSource? _fetch;
     private CancellationTokenSource? _downloadNew;
@@ -74,8 +77,10 @@ public partial class MainWindow : Window
         _refresh?.Cancel();
         _fetch?.Cancel();
         _downloadNew?.Cancel();
+        _serverPoll?.Cancel();
         StopLive();
         _thumbnails?.Dispose();
+        _server?.Dispose();
         VideoPanel.Shutdown();
     }
 
@@ -97,13 +102,44 @@ public partial class MainWindow : Window
     private void OpenLibrary()
     {
         _downloadNew?.Cancel();
+        _serverPoll?.Cancel();
+        _serverPoll = null;
         _library = null;
         _downloader = null;
         _thumbnails?.Dispose();
         _thumbnails = null;
+        _server?.Dispose();
+        _server = null;
         _videos = [];
         _photos = [];
 
+        if (_settings.ServerAddress.Length > 0)
+        {
+            OpenServer(_settings.ServerAddress);
+        }
+        else
+        {
+            OpenLocalLibrary();
+        }
+
+        ShowNewestDay();
+        ((CollectionViewSource)Resources["VideosView"]).Source = _videos;
+        ((CollectionViewSource)Resources["PhotosView"]).Source = _photos;
+        ShowCalendar();
+        ShowSelected();
+
+        // In server mode the server fetches new recordings, so the app does not reach for the camera itself.
+        DownloadNewButton.Visibility = _server is null ? Visibility.Visible : Visibility.Collapsed;
+        DownloadNewButton.IsChecked = _server is null && _settings.DownloadNew;
+
+        if (_server is null && _settings.DownloadNew)
+        {
+            _ = DownloadNewAsync();
+        }
+    }
+
+    private void OpenLocalLibrary()
+    {
         try
         {
             var library = new RecordingLibrary(_settings.LibraryFolder);
@@ -117,21 +153,169 @@ public partial class MainWindow : Window
         {
             SetStatus($"De map met opnames is niet te openen: {exception.Message}");
         }
+    }
 
-        ShowNewestDay();
-        ((CollectionViewSource)Resources["VideosView"]).Source = _videos;
-        ((CollectionViewSource)Resources["PhotosView"]).Source = _photos;
-        ShowCalendar();
-        ShowSelected();
-        DownloadNewButton.IsChecked = _settings.DownloadNew;
-
-        if (_settings.DownloadNew)
+    private void OpenServer(string address)
+    {
+        try
         {
-            _ = DownloadNewAsync();
+            _server = new ServerBackend(address);
+        }
+        catch (Exception exception) when (exception is UriFormatException or ArgumentException)
+        {
+            SetStatus("Het serveradres klopt niet. Pas het aan bij Instellingen.");
+            return;
+        }
+
+        SetStatus("Verbinden met de server…");
+        _serverPoll = new CancellationTokenSource();
+        _ = PollServerAsync(_server, _serverPoll.Token);
+    }
+
+    /// <summary>Keeps the list and the status line in step with the server until the folder or address changes.</summary>
+    private async Task PollServerAsync(ServerBackend server, CancellationToken cancellationToken)
+    {
+        var isFirst = true;
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await SyncServerListAsync(server, isFirst, cancellationToken);
+                var status = await server.GetStatusAsync(cancellationToken);
+
+                if (_server == server)
+                {
+                    ShowServerStatus(status);
+                }
+
+                isFirst = false;
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception exception) when (IsServerError(exception))
+            {
+                if (_server == server && isFirst)
+                {
+                    SetStatus($"De server is niet bereikbaar: {exception.Message}");
+                }
+            }
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
         }
     }
 
-    private RecordingItem CreateItem(StoredRecording stored) => new(stored, item => _thumbnails?.Request(item));
+    private async Task SyncServerListAsync(ServerBackend server, bool isFirst, CancellationToken cancellationToken)
+    {
+        var videos = await server.GetListAsync(MediaType.Video, cancellationToken);
+        var photos = await server.GetListAsync(MediaType.Photo, cancellationToken);
+
+        if (_server != server)
+        {
+            return;
+        }
+
+        MergeServerList(_videos, videos);
+        MergeServerList(_photos, photos);
+
+        if (isFirst)
+        {
+            ShowNewestDay();
+            RefreshLists();
+            ShowSelected();
+        }
+
+        ShowCalendar();
+        ShowPosition();
+    }
+
+    // Updates the rows in place so the list does not flicker and the selection is kept.
+    private void MergeServerList(ObservableCollection<RecordingItem> collection, List<StoredRecording> fresh)
+    {
+        var byName = collection.ToDictionary(item => item.Recording.FileName);
+
+        foreach (var stored in fresh)
+        {
+            if (byName.TryGetValue(stored.Recording.FileName, out var item))
+            {
+                item.IsFavorite = stored.IsFavorite;
+                item.IsHidden = stored.IsHidden;
+
+                // Only when it really changes, because the setter asks for the thumbnail again.
+                if (item.Path != stored.Path)
+                {
+                    item.Path = stored.Path;
+                }
+            }
+            else
+            {
+                collection.Add(CreateItem(stored));
+            }
+        }
+    }
+
+    private void ShowServerStatus(StatusDto status)
+    {
+        if (_refresh is not null || _fetch is not null)
+        {
+            return; // A fetch or refresh shows its own message.
+        }
+
+        var onCamera = status.OnCamera > 0 ? $" Nog {status.OnCamera} op de camera." : "";
+
+        SetStatus(status.State switch
+        {
+            "Downloading" => $"De server haalt op… {status.Completed} van {status.Total}. {CountText()}",
+            "Unreachable" => $"De camera slaapt. De server haalt nieuwe opnames zodra hij wakker is.{onCamera} {CountText()}",
+            "Listing" => $"De server kijkt wat er op de camera staat… {CountText()}",
+            _ => CountText() + onCamera,
+        });
+    }
+
+    private async void RequestServerThumbnail(RecordingItem item)
+    {
+        if (_server is not { } server)
+        {
+            return;
+        }
+
+        try
+        {
+            if (await server.GetThumbnailAsync(item.Recording.FileName, CancellationToken.None) is { } bytes && _server == server)
+            {
+                item.Thumbnail = ImageFromBytes(bytes);
+            }
+        }
+        catch (Exception exception) when (IsServerError(exception))
+        {
+            // A row without a thumbnail still works.
+        }
+    }
+
+    private static BitmapImage ImageFromBytes(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes);
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.StreamSource = stream;
+        image.EndInit();
+        image.Freeze();
+
+        return image;
+    }
+
+    private RecordingItem CreateItem(StoredRecording stored) =>
+        new(stored, _server is null ? item => _thumbnails?.Request(item) : RequestServerThumbnail);
 
     private Downloader? GetDownloader()
     {
@@ -156,6 +340,24 @@ public partial class MainWindow : Window
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_server is { } server)
+        {
+            SetRefreshing(true);
+
+            try
+            {
+                await SyncServerListAsync(server, isFirst: false, CancellationToken.None);
+                SetStatus($"Bijgewerkt om {DateTime.Now:HH:mm}: {CountText()}");
+            }
+            catch (Exception exception) when (IsServerError(exception))
+            {
+                SetStatus($"De server is niet bereikbaar: {exception.Message}");
+            }
+
+            SetRefreshing(false);
+            return;
+        }
+
         if (GetDownloader() is null)
         {
             ShowSettings();
@@ -537,22 +739,34 @@ public partial class MainWindow : Window
         }
     }
 
-    private void FavoriteButton_Changed(object sender, RoutedEventArgs e)
+    private async void FavoriteButton_Changed(object sender, RoutedEventArgs e)
     {
         var isFavorite = FavoriteButton.IsChecked == true;
 
         // Selecting another recording also changes the button; then there is nothing to save.
-        if (_library is null || SelectedItem is not { } item || item.IsFavorite == isFavorite)
+        if (SelectedItem is not { } item || item.IsFavorite == isFavorite)
         {
             return;
         }
 
         try
         {
-            _library.SetFavorite(item.Recording, isFavorite);
-            item.IsFavorite = isFavorite;
+            if (_server is { } server)
+            {
+                await server.SetFavoriteAsync(item.Recording.FileName, isFavorite);
+                item.IsFavorite = isFavorite;
+            }
+            else if (_library is { } library)
+            {
+                library.SetFavorite(item.Recording, isFavorite);
+                item.IsFavorite = isFavorite;
+            }
+            else
+            {
+                return;
+            }
         }
-        catch (SqliteException exception)
+        catch (Exception exception) when (exception is SqliteException || IsServerError(exception))
         {
             SetStatus($"De favoriet is niet opgeslagen: {exception.Message}");
         }
@@ -565,12 +779,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private void HideButton_Click(object sender, RoutedEventArgs e)
+    private async void HideButton_Click(object sender, RoutedEventArgs e)
     {
         var items = CurrentList.SelectedItems.Cast<RecordingItem>().ToList();
         var isHidden = !items.All(item => item.IsHidden);
 
-        if (_library is null)
+        if (_server is null && _library is null)
         {
             return;
         }
@@ -581,13 +795,21 @@ public partial class MainWindow : Window
         {
             foreach (var item in items)
             {
-                _library.SetHidden(item.Recording, isHidden);
+                if (_server is { } server)
+                {
+                    await server.SetHiddenAsync(item.Recording.FileName, isHidden);
+                }
+                else
+                {
+                    _library!.SetHidden(item.Recording, isHidden);
+                }
+
                 item.IsHidden = isHidden;
             }
 
             RefreshLists();
         }
-        catch (SqliteException exception)
+        catch (Exception exception) when (exception is SqliteException || IsServerError(exception))
         {
             RefreshLists();
             SetStatus($"Verbergen lukt niet: {exception.Message}");
@@ -606,9 +828,12 @@ public partial class MainWindow : Window
     private void DeleteButton_Click(object sender, RoutedEventArgs e)
     {
         var items = SelectedFiles;
-        var question = (items.Count == 1 ? "Dit bestand" : $"Deze {items.Count} bestanden")
-            + " van deze computer naar de prullenbak verplaatsen?\n\n"
-            + "Op de SD-kaart van de camera verandert er niets. Zolang een opname daar nog staat, kun je hem opnieuw ophalen.";
+        var what = items.Count == 1 ? "Dit bestand" : $"Deze {items.Count} bestanden";
+        var question = _server is null
+            ? what + " van deze computer naar de prullenbak verplaatsen?\n\n"
+                + "Op de SD-kaart van de camera verandert er niets. Zolang een opname daar nog staat, kun je hem opnieuw ophalen."
+            : what + " van de server verwijderen?\n\n"
+                + "Op de SD-kaart van de camera verandert er niets. Zolang een opname daar nog staat, haalt de server hem opnieuw op.";
 
         if (items.Count > 0 && MessageBox.Show(
             this, question, "Verwijderen", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel)
@@ -620,7 +845,7 @@ public partial class MainWindow : Window
 
     private async Task DeleteFilesAsync(IReadOnlyList<RecordingItem> items)
     {
-        if (_library is not { } library)
+        if (_server is null && _library is null)
         {
             return;
         }
@@ -635,19 +860,28 @@ public partial class MainWindow : Window
         {
             foreach (var item in items)
             {
-                if (File.Exists(item.Path))
+                if (_server is { } server)
                 {
-                    FileSystem.DeleteFile(item.Path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                    await server.RemoveAsync(item.Recording.FileName);
+                    server.RemoveFromCache(item.Recording);
+                }
+                else
+                {
+                    if (File.Exists(item.Path))
+                    {
+                        FileSystem.DeleteFile(item.Path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                    }
+
+                    _library!.MarkRemoved(item.Recording);
                 }
 
-                library.MarkRemoved(item.Recording);
                 item.Path = null;
                 deleted++;
             }
 
             SetStatus(deleted == 1 ? "1 bestand verwijderd" : $"{deleted} bestanden verwijderd");
         }
-        catch (Exception exception) when (IsStorageError(exception) || exception is OperationCanceledException)
+        catch (Exception exception) when (IsStorageError(exception) || IsServerError(exception) || exception is OperationCanceledException)
         {
             SetStatus($"{deleted} van {items.Count} bestanden verwijderd. {exception.Message}");
         }
@@ -821,11 +1055,17 @@ public partial class MainWindow : Window
     {
         using var source = new CancellationTokenSource();
         _fetch = source;
-        ShowHint("Ophalen van de camera…");
+        ShowHint(_server is null ? "Ophalen van de camera…" : "Ophalen van de server…");
 
         try
         {
             await Task.Delay(FetchDelay, source.Token);
+
+            if (_server is { } server)
+            {
+                await FetchFromServerAsync(server, item, source);
+                return;
+            }
 
             if (GetDownloader() is not { } downloader)
             {
@@ -873,6 +1113,51 @@ public partial class MainWindow : Window
             }
         }
     }
+
+    /// <summary>Fetches a recording from the server into the cache and shows it; asks the server to download it when it does not have it yet.</summary>
+    private async Task FetchFromServerAsync(ServerBackend server, RecordingItem item, CancellationTokenSource source)
+    {
+        try
+        {
+            var path = await server.FetchToCacheAsync(item.Recording, source.Token);
+
+            if (path is null)
+            {
+                var started = await server.RequestDownloadAsync(item.Recording.FileName, source.Token);
+
+                if (_fetch == source)
+                {
+                    _fetch = null;
+                    ShowHint(started
+                        ? "De server haalt deze opname op van de camera. Hij verschijnt zodra dat klaar is."
+                        : "De camera slaapt. Maak hem wakker met de iCSee-app; de server haalt de opname dan op.");
+                }
+
+                return;
+            }
+
+            item.Path = path;
+            DeleteButton.IsEnabled = SelectedFiles.Count > 0;
+
+            if (_fetch == source)
+            {
+                _fetch = null;
+                ShowFile(item.Recording.Media, path);
+            }
+        }
+        catch (Exception exception) when (IsServerError(exception))
+        {
+            if (_fetch == source)
+            {
+                _fetch = null;
+                ShowHint($"De server is niet bereikbaar: {exception.Message}");
+            }
+        }
+    }
+
+    private static bool IsServerError(Exception exception) =>
+        exception is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException
+            or UriFormatException or ArgumentException;
 
     private void ShowHint(string text)
     {
