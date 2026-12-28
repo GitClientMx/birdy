@@ -18,3 +18,8 @@ out/
 # Test results
 TestResults/
 *.trx
+
+# Local environment files (camera login for the server)
+.env
+.env.*
+!.env.example

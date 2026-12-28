@@ -113,6 +113,15 @@ public sealed class Downloader(
     }
 
     /// <summary>
+    /// Downloads one recording if the camera is awake now, without waiting for it.
+    /// Throws <see cref="CameraUnreachableException"/> when the camera sleeps, so the caller can ask the user to wake it.
+    /// </summary>
+    public async Task<StoredRecording> DownloadNowAsync(
+        Recording recording, IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default) =>
+        (await FetchAsync(
+            recording, progress is null ? null : new PercentProgress(recording, progress), cancellationToken))!;
+
+    /// <summary>
     /// Keeps downloading until it is cancelled. Stops with an exception when waiting does not help:
     /// a refused login (more tries could lock the account), a full disk or a folder that cannot be written.
     /// For onlyNew, see <see cref="RunOnceAsync"/>.

@@ -173,6 +173,28 @@ public sealed class RecordingLibrary
         return recordings;
     }
 
+    /// <summary>One recording by its name on the camera, or null when it is unknown.</summary>
+    public StoredRecording? Find(string fileName)
+    {
+        using var connection = Open();
+        using var command = CreateCommand(
+            connection, "SELECT * FROM Recordings WHERE FileName = $fileName", ("$fileName", fileName));
+        using var reader = command.ExecuteReader();
+
+        if (!reader.Read())
+        {
+            return null;
+        }
+
+        var path = reader.GetOrdinal("Path");
+
+        return new StoredRecording(
+            ReadRecording(reader),
+            reader.IsDBNull(path) ? null : Path.Combine(_folder, reader.GetString(path)),
+            reader.GetBoolean(reader.GetOrdinal("IsFavorite")),
+            reader.GetBoolean(reader.GetOrdinal("IsHidden")));
+    }
+
     /// <summary>Takes the photo or video out of a downloaded file and stores it.</summary>
     public StoredRecording Save(Recording recording, byte[] file)
     {
@@ -268,6 +290,11 @@ public sealed class RecordingLibrary
     {
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
+
+        // The server reaches the database from several requests at once; wait briefly instead of failing on a lock.
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA busy_timeout = 5000";
+        command.ExecuteNonQuery();
 
         return connection;
     }
