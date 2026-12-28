@@ -37,7 +37,7 @@ public sealed class DownloaderOptions
     public TimeSpan PauseAfterRound { get; init; } = TimeSpan.FromMinutes(5);
 
     /// <summary>The pause when the camera just woke up or has a recording that just ended, so birdy gets it before the camera sleeps.</summary>
-    public TimeSpan SettlePause { get; init; } = TimeSpan.FromSeconds(5);
+    public TimeSpan SettlePause { get; init; } = TimeSpan.FromSeconds(1);
 
     /// <summary>How far back the first list goes.</summary>
     public int HistoryInMonths { get; init; } = 24;
@@ -64,7 +64,7 @@ public sealed class Downloader(
     private static readonly TimeSpan SettleTime = TimeSpan.FromMinutes(1);
 
     // Unless it stayed the same for this long: the camera can be asleep again before the minute is over.
-    private static readonly TimeSpan StableTime = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan StableTime = TimeSpan.FromSeconds(2);
 
     private readonly DownloaderOptions _options = options ?? new DownloaderOptions();
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
@@ -335,7 +335,8 @@ public sealed class Downloader(
             // A recording that grew has another end or size, so it is another key.
             bool IsComplete(Recording recording)
             {
-                if (recording.EndTime <= now - SettleTime)
+                // A photo does not grow, and after a bird there is often only time for the photo.
+                if (recording.Media == MediaType.Photo || recording.EndTime <= now - SettleTime)
                 {
                     _settling.Remove(recording);
                     return true;

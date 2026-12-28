@@ -39,7 +39,8 @@ Het is een wifi-camera uit de iCSee/XMEye-familie die het protocol DVRIP spreekt
 
 - **Slaapt:** poort 34567 weigert de verbinding (`ECONNREFUSED`) of antwoordt niet. De camera beantwoordt dan vaak nog wel een ping, dus ping zegt niet of hij wakker is.
 - **Wakker:** de poort accepteert een verbinding. Dat gebeurt in elk geval als je het livebeeld in de app opent.
-- **Hoelang wakker:** op 28 december 2026 was de poort één keer gemeten 48 seconden open, met een onderbreking van ongeveer een seconde. Elke seconde alleen verbinden, zonder inloggen, hield de camera niet wakker.
+- **Na een beweging:** op 28 december 2026 duurde een bewegingsopname van 14:29:37 tot 14:29:49, en om 14:29:45 bereikte birdy de camera, met de app van de camera dicht. De poort gaat dus ook open bij beweging, maar waarschijnlijk kort: birdy kon de opname toen niet meer ophalen.
+- **Bij livebeeld:** de poort was een keer 48 seconden open, precies zolang het livebeeld openstond.
 - **Tussendoor weg:** tijdens het ophalen van de foto’s was de camera in 20 minuten twee keer 20 tot 25 seconden onbereikbaar. De app moet dus altijd kunnen wachten en verdergaan.
 
 ## Het protocol (DVRIP)
