@@ -14,9 +14,10 @@ public class MediaParserTests
     {
         var content = MediaParser.ParseVideo([.. Information, .. KeyFrame, .. Audio, .. DeltaFrame, .. Audio]);
 
-        Assert.Equal([1, 2, 3, 4, 5], content.Video);
-        Assert.Equal([8, 9, 8, 9], content.Audio);
-        Assert.Equal(2, content.FrameCount);
+        Assert.Equal(
+            [BlockKind.KeyFrame, BlockKind.Audio, BlockKind.DeltaFrame, BlockKind.Audio],
+            content.Blocks.Select(block => block.Kind));
+        Assert.Equal([1, 2, 3, 8, 9, 4, 5, 8, 9], content.Blocks.SelectMany(block => block.Data));
         Assert.Equal(0, content.SkippedBytes);
     }
 
@@ -25,7 +26,7 @@ public class MediaParserTests
     {
         var content = MediaParser.ParseVideo([.. KeyFrame, 0xAA, 0, 0, 1, 0x40, .. DeltaFrame]);
 
-        Assert.Equal([1, 2, 3, 4, 5], content.Video);
+        Assert.Equal([1, 2, 3, 4, 5], content.Blocks.SelectMany(block => block.Data));
         Assert.Equal(5, content.SkippedBytes);
     }
 
@@ -34,8 +35,7 @@ public class MediaParserTests
     {
         var content = MediaParser.ParseVideo([.. KeyFrame, .. DeltaFrame[..^1]]);
 
-        Assert.Equal([1, 2, 3], content.Video);
-        Assert.Equal(1, content.FrameCount);
+        Assert.Equal([1, 2, 3], Assert.Single(content.Blocks).Data);
         Assert.Equal(DeltaFrame.Length - 1, content.SkippedBytes);
     }
 

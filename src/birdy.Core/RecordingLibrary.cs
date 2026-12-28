@@ -5,8 +5,8 @@ using Microsoft.Data.Sqlite;
 
 namespace birdy.Core;
 
-/// <summary>A downloaded recording. FrameCount is 0 for a photo; AudioPath is null when there is no sound.</summary>
-public sealed record StoredRecording(Recording Recording, string Path, string? AudioPath, int FrameCount);
+/// <summary>A downloaded recording: a JPEG or an AVI file.</summary>
+public sealed record StoredRecording(Recording Recording, string Path, bool IsFavorite);
 
 /// <summary>
 /// The recordings on this computer: files in a folder, and a database that also knows what still has to be downloaded.
@@ -42,8 +42,7 @@ public sealed class RecordingLibrary
                 Attempts INTEGER NOT NULL DEFAULT 0,
                 Refusals INTEGER NOT NULL DEFAULT 0,
                 Path TEXT,
-                AudioPath TEXT,
-                FrameCount INTEGER NOT NULL DEFAULT 0
+                IsFavorite INTEGER NOT NULL DEFAULT 0
             );
             PRAGMA user_version = 1;
             """);
@@ -121,23 +120,19 @@ public sealed class RecordingLibrary
 
         while (reader.Read())
         {
-            var audio = reader.GetOrdinal("AudioPath");
             downloaded.Add(new StoredRecording(
                 ReadRecording(reader),
                 Path.Combine(_folder, reader.GetString(reader.GetOrdinal("Path"))),
-                reader.IsDBNull(audio) ? null : Path.Combine(_folder, reader.GetString(audio)),
-                reader.GetInt32(reader.GetOrdinal("FrameCount"))));
+                reader.GetBoolean(reader.GetOrdinal("IsFavorite"))));
         }
 
         return downloaded;
     }
 
     /// <summary>Takes the photo or video out of a downloaded file and stores it.</summary>
-    public void Save(Recording recording, byte[] file)
+    public StoredRecording Save(Recording recording, byte[] file)
     {
         var path = RelativePath(recording);
-        string? audioPath = null;
-        var frameCount = 0;
 
         if (recording.Media == MediaType.Photo)
         {
@@ -146,27 +141,27 @@ public sealed class RecordingLibrary
         }
         else
         {
-            var content = MediaParser.ParseVideo(file);
-            frameCount = content.FrameCount;
+            var blocks = MediaParser.ParseVideo(file).Blocks;
 
-            if (frameCount == 0)
+            if (blocks.All(block => block.Kind == BlockKind.Audio))
             {
                 throw new CameraProtocolException("The file does not contain a video.");
             }
 
-            if (content.Audio.Length > 0)
-            {
-                audioPath = Path.ChangeExtension(path, ".alaw");
-                WriteFile(audioPath, content.Audio);
-            }
-
-            WriteFile(path, content.Video);
+            WriteFile(path, AviWriter.Write(blocks, recording.EndTime - recording.BeginTime));
         }
 
         Execute(
-            "UPDATE Recordings SET Path = $path, AudioPath = $audio, FrameCount = $frames WHERE FileName = $fileName",
-            ("$path", path), ("$audio", audioPath), ("$frames", frameCount), ("$fileName", recording.FileName));
+            "UPDATE Recordings SET Path = $path WHERE FileName = $fileName",
+            ("$path", path), ("$fileName", recording.FileName));
+
+        return new StoredRecording(recording, Path.Combine(_folder, path), IsFavorite: false);
     }
+
+    public void SetFavorite(Recording recording, bool isFavorite) =>
+        Execute(
+            "UPDATE Recordings SET IsFavorite = $favorite WHERE FileName = $fileName",
+            ("$favorite", isFavorite), ("$fileName", recording.FileName));
 
     /// <summary>
     /// Moves a recording to the end of the queue. Only a refusal counts towards <see cref="MaxRefusals"/>:
@@ -184,7 +179,7 @@ public sealed class RecordingLibrary
     private static string RelativePath(Recording recording)
     {
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(recording.FileName)))[..8];
-        var (folder, extension) = recording.Media == MediaType.Photo ? ("photos", "jpg") : ("videos", "h265");
+        var (folder, extension) = recording.Media == MediaType.Photo ? ("photos", "jpg") : ("videos", "avi");
         var date = recording.BeginTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var time = recording.BeginTime.ToString("HH-mm-ss", CultureInfo.InvariantCulture);
 

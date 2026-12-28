@@ -2,11 +2,21 @@ using System.Buffers.Binary;
 
 namespace birdy.Core;
 
+public enum BlockKind
+{
+    KeyFrame,
+    DeltaFrame,
+    Audio,
+}
+
+/// <summary>One H.265 image, or a piece of G.711 A-law sound (8000 Hz, mono).</summary>
+public sealed record MediaBlock(BlockKind Kind, byte[] Data);
+
 /// <summary>
-/// The parts of a downloaded video: H.265 images and G.711 A-law sound (8000 Hz, mono).
+/// The parts of a downloaded video, in the order of the file.
 /// SkippedBytes counts what was not recognised and is 0 for an undamaged file.
 /// </summary>
-public sealed record VideoContent(byte[] Video, byte[] Audio, int FrameCount, int SkippedBytes);
+public sealed record VideoContent(IReadOnlyList<MediaBlock> Blocks, int SkippedBytes);
 
 /// <summary>Takes the video, sound or photo out of a file as the camera stores it.</summary>
 public static class MediaParser
@@ -19,9 +29,7 @@ public static class MediaParser
 
     public static VideoContent ParseVideo(ReadOnlySpan<byte> file)
     {
-        using var video = new MemoryStream();
-        using var audio = new MemoryStream();
-        var frameCount = 0;
+        var blocks = new List<MediaBlock>();
         var skippedBytes = 0;
         var position = 0;
 
@@ -37,22 +45,21 @@ public static class MediaParser
                 continue;
             }
 
-            var content = rest.Slice(headerLength, (int)length);
-
-            if (type is KeyFrame or KeyFrameAlternative or DeltaFrame)
+            if (type != Information)
             {
-                video.Write(content);
-                frameCount++;
-            }
-            else if (type == Audio)
-            {
-                audio.Write(content);
+                var kind = type switch
+                {
+                    Audio => BlockKind.Audio,
+                    DeltaFrame => BlockKind.DeltaFrame,
+                    _ => BlockKind.KeyFrame,
+                };
+                blocks.Add(new MediaBlock(kind, rest.Slice(headerLength, (int)length).ToArray()));
             }
 
-            position += headerLength + content.Length;
+            position += headerLength + (int)length;
         }
 
-        return new VideoContent(video.ToArray(), audio.ToArray(), frameCount, skippedBytes);
+        return new VideoContent(blocks, skippedBytes);
     }
 
     /// <summary>Returns the JPEG in the file, or null when there is none.</summary>
