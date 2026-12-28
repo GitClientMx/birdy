@@ -128,9 +128,11 @@ public partial class MainWindow : Window
         ShowCalendar();
         ShowSelected();
 
-        // In server mode the server fetches new recordings, so the app does not reach for the camera itself.
+        // In server mode the server fetches new recordings, so the app does not reach for the camera itself,
+        // and there is no local folder to open: the recordings live on the server.
         DownloadNewButton.Visibility = _server is null ? Visibility.Visible : Visibility.Collapsed;
         DownloadNewButton.IsChecked = _server is null && _settings.DownloadNew;
+        FolderButton.Visibility = _server is null ? Visibility.Visible : Visibility.Collapsed;
 
         if (_server is null && _settings.DownloadNew)
         {
