@@ -83,7 +83,9 @@ public sealed class DvripSession : IDisposable
     }
 
     /// <summary>Downloads a file as the camera stores it. Use <see cref="MediaParser"/> to get the video or photo out.</summary>
-    public async Task<byte[]> DownloadAsync(Recording recording, CancellationToken cancellationToken = default)
+    /// <param name="progress">Gets the number of bytes received so far.</param>
+    public async Task<byte[]> DownloadAsync(
+        Recording recording, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
     {
         ThrowIfRefused(await AskAsync(PlaybackClaim, PlaybackRequest("Claim", recording), cancellationToken), "the file");
         await SendAsync(Playback, PlaybackRequest("DownloadStart", recording), cancellationToken);
@@ -111,6 +113,7 @@ public sealed class DvripSession : IDisposable
             }
 
             file.Write(packet.Body);
+            progress?.Report(file.Length);
         }
 
         // FileLength is in whole kilobytes, so the last one may be incomplete.

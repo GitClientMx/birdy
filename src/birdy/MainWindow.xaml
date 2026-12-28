@@ -63,6 +63,8 @@
                 <Button x:Name="RefreshButton" Content="Lijst vernieuwen" Click="RefreshButton_Click"
                         ToolTip="Kijken welke opnames er op de camera staan" />
                 <Button x:Name="StopButton" Content="Stoppen" Click="StopButton_Click" IsEnabled="False" />
+                <ToggleButton x:Name="LiveButton" Content="Livebeeld" ToolTip="Nu meekijken met de camera"
+                              Checked="LiveButton_Changed" Unchecked="LiveButton_Changed" />
                 <Separator />
                 <ToggleButton x:Name="FavoriteButton" Content="★ Favoriet" IsEnabled="False"
                               Checked="FavoriteButton_Changed" Unchecked="FavoriteButton_Changed" />
@@ -106,7 +108,8 @@
 
             <Grid x:Name="ContentPanel" Grid.Column="2">
                 <!-- Hidden and not Collapsed: the player needs its window before the first video starts. -->
-                <local:VideoPanel x:Name="VideoPanel" Visibility="Hidden" />
+                <local:VideoPanel x:Name="VideoPanel" Visibility="Hidden"
+                                  LiveStarted="VideoPanel_LiveStarted" LiveEnded="VideoPanel_LiveEnded" />
                 <Image x:Name="PhotoImage" Visibility="Collapsed" />
                 <TextBlock x:Name="HintText" Text="Kies links een video of foto"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="Gray"

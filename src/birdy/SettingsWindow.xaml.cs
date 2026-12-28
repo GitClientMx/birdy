@@ -18,6 +18,7 @@ public partial class SettingsWindow : Window
         HostBox.Text = settings.CameraHost;
         PortBox.Text = settings.CameraPort.ToString();
         FolderBox.Text = settings.LibraryFolder;
+        Go2RtcBox.Text = settings.Go2RtcPath;
 
         if (credentials.Load() is { } login)
         {
@@ -38,6 +39,16 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void BrowseGo2RtcButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Title = "go2rtc kiezen", Filter = "Programma's|*.exe" };
+
+        if (dialog.ShowDialog(this) == true)
+        {
+            Go2RtcBox.Text = dialog.FileName;
+        }
+    }
+
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
         if (!int.TryParse(PortBox.Text, out var port) || port is < 1 or > 65535)
@@ -52,11 +63,20 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        var go2RtcPath = Go2RtcBox.Text.Trim();
+
+        if (go2RtcPath.Length > 0 && !File.Exists(go2RtcPath))
+        {
+            ErrorText.Text = "Het programma go2rtc is niet gevonden.";
+            return;
+        }
+
         var settings = Settings with
         {
             CameraHost = HostBox.Text.Trim(),
             CameraPort = port,
             LibraryFolder = FolderBox.Text.Trim(),
+            Go2RtcPath = go2RtcPath,
         };
 
         try

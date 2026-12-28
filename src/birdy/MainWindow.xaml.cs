@@ -22,6 +22,8 @@ public partial class MainWindow : Window
     // Long enough to walk through the list with the arrow keys without asking the camera for every recording.
     private static readonly TimeSpan FetchDelay = TimeSpan.FromMilliseconds(300);
 
+    private static readonly TimeSpan LiveRetryDelay = TimeSpan.FromSeconds(2);
+
     private readonly CredentialStore _credentials = new();
     private ObservableCollection<RecordingItem> _videos = [];
     private ObservableCollection<RecordingItem> _photos = [];
@@ -30,6 +32,8 @@ public partial class MainWindow : Window
     private Downloader? _downloader;
     private CancellationTokenSource? _refresh;
     private CancellationTokenSource? _fetch;
+    private CancellationTokenSource? _live;
+    private LiveServer? _liveServer;
     private RecordingItem? _shown;
 
     public MainWindow()
@@ -46,6 +50,7 @@ public partial class MainWindow : Window
         base.OnClosing(e);
         _refresh?.Cancel();
         _fetch?.Cancel();
+        StopLive();
         VideoPanel.Shutdown();
     }
 
@@ -100,21 +105,24 @@ public partial class MainWindow : Window
 
     private Downloader? GetDownloader()
     {
-        if (_downloader is null && _library is not null && _settings.CameraHost.Length > 0 && _credentials.Load() is { } login)
+        if (_downloader is null && _library is not null && GetCameraOptions() is { } options)
         {
-            _downloader = new Downloader(
-                new Camera(new CameraOptions
-                {
-                    Host = _settings.CameraHost,
-                    Port = _settings.CameraPort,
-                    UserName = login.UserName,
-                    Password = login.Password,
-                }),
-                _library);
+            _downloader = new Downloader(new Camera(options), _library);
         }
 
         return _downloader;
     }
+
+    private CameraOptions? GetCameraOptions() =>
+        _settings.CameraHost.Length > 0 && _credentials.Load() is { } login
+            ? new CameraOptions
+            {
+                Host = _settings.CameraHost,
+                Port = _settings.CameraPort,
+                UserName = login.UserName,
+                Password = login.Password,
+            }
+            : null;
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e)
     {
@@ -179,6 +187,105 @@ public partial class MainWindow : Window
         _refresh?.Cancel();
     }
 
+    private void LiveButton_Changed(object sender, RoutedEventArgs e)
+    {
+        if (LiveButton.IsChecked != true)
+        {
+            if (_live is not null)
+            {
+                StopLive();
+                ShowHint(DefaultHint);
+            }
+        }
+        else if (_live is null)
+        {
+            _ = StartLiveAsync();
+        }
+    }
+
+    private async Task StartLiveAsync()
+    {
+        if (GetCameraOptions() is null || !File.Exists(_settings.Go2RtcPath))
+        {
+            ShowSettings();
+        }
+
+        if (GetCameraOptions() is not { } options || !File.Exists(_settings.Go2RtcPath))
+        {
+            LiveButton.IsChecked = false;
+            SetStatus("Voor livebeeld zijn de gegevens van de camera en het programma go2rtc nodig. Zie Instellingen.");
+            return;
+        }
+
+        VideoList.SelectedItem = null;
+        PhotoList.SelectedItem = null;
+        ShowHint("Livebeeld starten…");
+        using var source = new CancellationTokenSource();
+        _live = source;
+
+        try
+        {
+            var path = _settings.Go2RtcPath;
+            var server = await Task.Run(() => LiveServer.StartAsync(path, options, source.Token));
+
+            if (_live != source)
+            {
+                server.Dispose();
+                return;
+            }
+
+            _liveServer = server;
+            VideoPanel.PlayLive(server.Address);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception) when (exception is Win32Exception or InvalidOperationException or IOException
+            or UnauthorizedAccessException)
+        {
+            if (_live == source)
+            {
+                StopLive();
+                ShowHint($"Het livebeeld start niet: {exception.Message}");
+            }
+        }
+    }
+
+    private void StopLive()
+    {
+        var live = _live;
+        _live = null;
+
+        // After the server started, the source is disposed and there is nothing left to cancel.
+        if (_liveServer is null)
+        {
+            live?.Cancel();
+        }
+
+        _liveServer?.Dispose();
+        _liveServer = null;
+        LiveButton.IsChecked = false;
+    }
+
+    private void VideoPanel_LiveStarted(object? sender, EventArgs e)
+    {
+        HintText.Visibility = Visibility.Collapsed;
+        VideoPanel.Visibility = Visibility.Visible;
+    }
+
+    // The camera is often away for a few seconds, also when it is awake, so keep trying until the user stops.
+    private async void VideoPanel_LiveEnded(object? sender, EventArgs e)
+    {
+        var server = _liveServer;
+        ShowHint("De camera slaapt of is niet bereikbaar.\nbirdy blijft het proberen. Duurt het lang, maak hem dan wakker met de app van de camera.");
+        await Task.Delay(LiveRetryDelay);
+
+        if (server is not null && _liveServer == server)
+        {
+            VideoPanel.PlayLive(server.Address);
+        }
+    }
+
     private void FavoriteButton_Changed(object sender, RoutedEventArgs e)
     {
         var isFavorite = FavoriteButton.IsChecked == true;
@@ -218,6 +325,7 @@ public partial class MainWindow : Window
 
         if (window.ShowDialog() == true)
         {
+            StopLive();
             _settings = window.Settings;
             OpenLibrary();
         }
@@ -245,6 +353,8 @@ public partial class MainWindow : Window
         {
             return;
         }
+
+        StopLive();
 
         if (File.Exists(item.Path))
         {
@@ -279,7 +389,7 @@ public partial class MainWindow : Window
                 {
                     ShowHint(status.State == DownloadState.Unreachable
                         ? "De camera slaapt of is niet bereikbaar.\nMaak hem wakker met het livebeeld in de app van de camera, dan haalt birdy deze opname op."
-                        : "Ophalen van de camera…");
+                        : status.Percent == 0 ? "Ophalen van de camera…" : $"Ophalen van de camera… {status.Percent}%");
                 }
             });
 
