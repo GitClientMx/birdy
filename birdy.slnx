@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/birdy/birdy.csproj" />
     <Project Path="src/birdy.Core/birdy.Core.csproj" />
+    <Project Path="src/birdy.Server/birdy.Server.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/birdy.Tests/birdy.Tests.csproj" />

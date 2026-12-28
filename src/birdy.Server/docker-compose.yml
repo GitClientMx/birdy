@@ -1,0 +1,17 @@
+# Run from this folder: docker compose up -d --build
+# Copy .env.example to .env first and fill in the camera login. Keep .env private; it is not in git.
+services:
+  birdy-server:
+    build:
+      context: ../..
+      dockerfile: src/birdy.Server/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    volumes:
+      - birdy-library:/library
+
+volumes:
+  birdy-library:
