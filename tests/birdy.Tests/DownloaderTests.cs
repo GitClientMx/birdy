@@ -481,6 +481,16 @@ public sealed class DownloaderTests : IDisposable
     }
 
     [Fact]
+    public async Task DownloadsThePhotoOfABirdAtOnce()
+    {
+        var photo = AddFile("[M]", Now.AddSeconds(-2), Photo, MediaType.Photo, end: Now.AddSeconds(-1));
+
+        await CreateDownloader().RunOnceAsync(onlyNew: true);
+
+        Assert.Equal(photo, Assert.Single(Downloaded(MediaType.Photo)).Recording);
+    }
+
+    [Fact]
     public async Task KeepsLookingForTheVideoOfTheBirdThatWokeTheCamera()
     {
         _fake.IsAsleep = true;
