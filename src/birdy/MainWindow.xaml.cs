@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private AppSettings _settings = new();
     private RecordingLibrary? _library;
     private Downloader? _downloader;
+    private ThumbnailLoader? _thumbnails;
     private CancellationTokenSource? _refresh;
     private CancellationTokenSource? _fetch;
     private CancellationTokenSource? _downloadNew;
@@ -60,6 +61,7 @@ public partial class MainWindow : Window
         _fetch?.Cancel();
         _downloadNew?.Cancel();
         StopLive();
+        _thumbnails?.Dispose();
         VideoPanel.Shutdown();
     }
 
@@ -83,14 +85,17 @@ public partial class MainWindow : Window
         _downloadNew?.Cancel();
         _library = null;
         _downloader = null;
+        _thumbnails?.Dispose();
+        _thumbnails = null;
         _videos = [];
         _photos = [];
 
         try
         {
             var library = new RecordingLibrary(_settings.LibraryFolder);
-            _videos = new(library.GetRecordings(MediaType.Video).Select(stored => new RecordingItem(stored)));
-            _photos = new(library.GetRecordings(MediaType.Photo).Select(stored => new RecordingItem(stored)));
+            _thumbnails = new ThumbnailLoader(library);
+            _videos = new(library.GetRecordings(MediaType.Video).Select(CreateItem));
+            _photos = new(library.GetRecordings(MediaType.Photo).Select(CreateItem));
             _library = library;
             SetStatus(CountText());
         }
@@ -109,6 +114,8 @@ public partial class MainWindow : Window
             _ = DownloadNewAsync();
         }
     }
+
+    private RecordingItem CreateItem(StoredRecording stored) => new(stored, item => _thumbnails?.Request(item));
 
     private Downloader? GetDownloader()
     {
@@ -293,8 +300,10 @@ public partial class MainWindow : Window
         foreach (var recording in status.Found ?? [])
         {
             (recording.Media == MediaType.Video ? _videos : _photos)
-                .Add(new RecordingItem(new StoredRecording(recording, Path: null, IsFavorite: false)));
+                .Add(CreateItem(new StoredRecording(recording, Path: null, IsFavorite: false)));
         }
+
+        ShowPosition();
     }
 
     private void ShowProgress(DownloadStatus status)
@@ -322,6 +331,7 @@ public partial class MainWindow : Window
     // A favorite stays visible when it was recorded during the live view, but not when the user hides it.
     private bool IsShown(RecordingItem item) =>
         (ShowHiddenButton.IsChecked == true || !item.IsHidden)
+        && (OnlyFavoritesBox.IsChecked != true || item.IsFavorite)
         && (ShowLiveRecordingsButton.IsChecked == true
             || item.IsFavorite
             || item.Recording.Trigger != RecordingTrigger.LiveView);
@@ -334,6 +344,7 @@ public partial class MainWindow : Window
     {
         ((CollectionViewSource)Resources["VideosView"]).View.Refresh();
         ((CollectionViewSource)Resources["PhotosView"]).View.Refresh();
+        ShowPosition();
 
         // While the list is being updated, the next report shows the new numbers.
         if (_refresh is null)
@@ -381,6 +392,7 @@ public partial class MainWindow : Window
         using var source = new CancellationTokenSource();
         _live = source;
         LiveButton.IsChecked = true; // Saving the settings turned it off.
+        ShowPosition();
 
         try
         {
@@ -428,6 +440,7 @@ public partial class MainWindow : Window
         _liveServer?.Dispose();
         _liveServer = null;
         LiveButton.IsChecked = false;
+        ShowPosition();
         ShowHint(DefaultHint); // Also stops the player, so it does not report that the stream ended.
     }
 
@@ -475,6 +488,11 @@ public partial class MainWindow : Window
         }
 
         FavoriteButton.IsChecked = item.IsFavorite;
+
+        if (!IsShown(item))
+        {
+            RefreshLists();
+        }
     }
 
     private void HideButton_Click(object sender, RoutedEventArgs e)
@@ -540,6 +558,7 @@ public partial class MainWindow : Window
         // Without a selection birdy does not download the recording again right away.
         CurrentList.UnselectAll();
         await VideoPanel.Stop();
+        using var files = _thumbnails is { } thumbnails ? await thumbnails.PauseAsync() : null;
         var deleted = 0;
 
         try
@@ -589,9 +608,30 @@ public partial class MainWindow : Window
     // The event of the lists bubbles up to the tabs, so this handles both.
     private void Selection_Changed(object sender, SelectionChangedEventArgs e) => ShowSelected();
 
+    private void OlderButton_Click(object sender, RoutedEventArgs e) => MoveSelection(1);
+
+    private void NewerButton_Click(object sender, RoutedEventArgs e) => MoveSelection(-1);
+
+    // The newest recording is at the top of the list.
+    private void MoveSelection(int offset)
+    {
+        CurrentList.SelectedIndex += offset;
+        CurrentList.ScrollIntoView(CurrentList.SelectedItem);
+    }
+
+    private void ShowPosition()
+    {
+        var index = CurrentList.SelectedIndex;
+        OlderButton.IsEnabled = index >= 0 && index < CurrentList.Items.Count - 1;
+        NewerButton.IsEnabled = index > 0;
+        EmptyText.Visibility = CurrentList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        TitleText.Text = _live is not null ? "Livebeeld" : SelectedItem?.Title ?? "";
+    }
+
     private void ShowSelected()
     {
         var item = SelectedItem;
+        ShowPosition();
         FavoriteButton.IsEnabled = item is not null;
         FavoriteButton.IsChecked = item?.IsFavorite ?? false;
         DeleteButton.IsEnabled = SelectedFiles.Count > 0;
@@ -740,12 +780,13 @@ public partial class MainWindow : Window
 
     private void SetRefreshing(bool isRefreshing)
     {
-        RefreshButton.IsEnabled = !isRefreshing;
+        RefreshButton.Visibility = isRefreshing ? Visibility.Collapsed : Visibility.Visible;
+        StopButton.Visibility = isRefreshing ? Visibility.Visible : Visibility.Collapsed;
         StopButton.IsEnabled = isRefreshing;
         SettingsButton.IsEnabled = !isRefreshing;
     }
 
-    private void SetStatus(string text) => StatusText.Content = text;
+    private void SetStatus(string text) => StatusText.Text = text;
 
     private static string Describe(Exception exception) => exception switch
     {

@@ -6,7 +6,9 @@
         xmlns:local="clr-namespace:birdy"
         xmlns:componentModel="clr-namespace:System.ComponentModel;assembly=WindowsBase"
         mc:Ignorable="d"
-        Title="birdy" Height="600" Width="1000">
+        Title="birdy" Height="800" Width="1280" MinHeight="520" MinWidth="1080"
+        Background="White" Foreground="{StaticResource InkBrush}" FontSize="15"
+        FontFamily="Segoe UI Variable Text, Segoe UI">
     <Window.Resources>
         <CollectionViewSource x:Key="VideosView" Filter="RecordingsView_Filter">
             <CollectionViewSource.SortDescriptions>
@@ -32,14 +34,35 @@
             <EventSetter Event="KeyDown" Handler="List_KeyDown" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="VirtualizingPanel.IsVirtualizingWhenGrouping" Value="True" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="8,0,8,12" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
             <Setter Property="ItemTemplate">
                 <Setter.Value>
                     <DataTemplate DataType="{x:Type local:RecordingItem}">
-                        <StackPanel Orientation="Horizontal" Opacity="{Binding Opacity}">
-                            <TextBlock Text="{Binding Time}" Width="60" />
-                            <TextBlock Text="{Binding Description}" />
-                            <TextBlock Text="{Binding FavoriteMark}" Foreground="DarkOrange" Margin="6,0,0,0" />
-                        </StackPanel>
+                        <DockPanel Opacity="{Binding Opacity}">
+                            <Border DockPanel.Dock="Left" Width="92" Height="52" CornerRadius="6"
+                                    Background="{StaticResource SoftBrush}">
+                                <Grid>
+                                    <Path Style="{StaticResource Icon}" Stroke="{StaticResource MutedBrush}"
+                                          Data="{StaticResource DownloadIcon}" ToolTip="Nog niet opgehaald"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Visibility="{Binding DownloadVisibility}" />
+                                    <Border CornerRadius="6">
+                                        <Border.Background>
+                                            <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                        </Border.Background>
+                                    </Border>
+                                </Grid>
+                            </Border>
+                            <Path DockPanel.Dock="Right" Style="{StaticResource Icon}" Data="{StaticResource StarIcon}"
+                                  Fill="{StaticResource YellowBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="1"
+                                  VerticalAlignment="Center" Visibility="{Binding FavoriteVisibility}" />
+                            <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Time}" FontSize="17" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Description}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DockPanel>
                     </DataTemplate>
                 </Setter.Value>
             </Setter>
@@ -47,6 +70,26 @@
                 <Setter.Value>
                     <Style TargetType="ListBoxItem">
                         <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+                        <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+                        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="Row" Background="Transparent" CornerRadius="8" Padding="6" Margin="3,1">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Row" Property="Background" Value="{StaticResource SoftBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="Row" Property="Background" Value="{StaticResource GreenBrush}" />
+                                            <Setter Property="Foreground" Value="White" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
                     </Style>
                 </Setter.Value>
             </Setter>
@@ -55,53 +98,115 @@
         <GroupStyle x:Key="DayGroup">
             <GroupStyle.HeaderTemplate>
                 <DataTemplate>
-                    <TextBlock Text="{Binding Name}" FontWeight="Bold" Margin="4,8,4,2" />
+                    <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="14" Margin="10,12,8,4" />
                 </DataTemplate>
             </GroupStyle.HeaderTemplate>
         </GroupStyle>
+
+        <Style x:Key="MediaTab" TargetType="TabItem">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Tab" Background="Transparent" CornerRadius="8" MinHeight="40">
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Tab" Property="Background" Value="{StaticResource GreenBrush}" />
+                                <Setter Property="Foreground" Value="White" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="FilterBox" TargetType="CheckBox">
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="Padding" Value="8,0,0,0" />
+        </Style>
     </Window.Resources>
 
     <DockPanel>
-        <ToolBarTray DockPanel.Dock="Top">
-            <ToolBar x:Name="MainToolBar" MinHeight="32">
-                <Button x:Name="RefreshButton" Content="Lijst vernieuwen" Click="RefreshButton_Click"
-                        ToolTip="Kijken welke opnames er op de camera staan" />
-                <Button x:Name="StopButton" Content="Stoppen" Click="StopButton_Click" IsEnabled="False" />
-                <ToggleButton x:Name="DownloadNewButton" Content="Nieuwe ophalen" Click="DownloadNewButton_Click"
-                              ToolTip="Opnames van vandaag en gisteren vanzelf ophalen zodra de camera wakker is" />
-                <ToggleButton x:Name="LiveButton" Content="Livebeeld" ToolTip="Nu meekijken met de camera"
-                              Checked="LiveButton_Changed" Unchecked="LiveButton_Changed" />
-                <Separator />
-                <ToggleButton x:Name="ShowLiveRecordingsButton" Content="Toon livebeeld-opnames"
-                              ToolTip="De camera neemt ook op zolang iemand het livebeeld bekijkt"
-                              Checked="FilterButton_Changed" Unchecked="FilterButton_Changed" />
-                <ToggleButton x:Name="ShowHiddenButton" Content="Toon verborgen"
-                              ToolTip="Ook de opnames tonen die je hebt verborgen"
-                              Checked="FilterButton_Changed" Unchecked="FilterButton_Changed" />
-                <ToggleButton x:Name="FavoriteButton" Content="★ Favoriet" IsEnabled="False"
-                              Checked="FavoriteButton_Changed" Unchecked="FavoriteButton_Changed" />
-                <Button x:Name="HideButton" Content="Verbergen" Click="HideButton_Click" IsEnabled="False"
-                        ToolTip="Gekozen opnames uit de lijst halen of weer terugzetten. Er wordt niets verwijderd." />
-                <Button x:Name="DeleteButton" Content="Verwijderen" Click="DeleteButton_Click" IsEnabled="False"
-                        ToolTip="Gekozen bestanden van deze computer naar de prullenbak verplaatsen (Delete)" />
-                <Button x:Name="FolderButton" Content="Map openen" Click="FolderButton_Click" />
-                <Separator />
-                <Button x:Name="SettingsButton" Content="Instellingen" Click="SettingsButton_Click" />
-            </ToolBar>
-        </ToolBarTray>
-
-        <StatusBar DockPanel.Dock="Bottom">
-            <StatusBarItem x:Name="StatusText" Content="Gereed" />
-        </StatusBar>
+        <Border DockPanel.Dock="Top" Background="{StaticResource YellowBrush}" Padding="20,10">
+            <DockPanel>
+                <TextBlock Text="birdy" FontSize="26" FontWeight="Bold" VerticalAlignment="Center" Margin="0,-4,20,0" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="RefreshButton" Content="Vernieuwen" Tag="{StaticResource RefreshIcon}"
+                            Style="{StaticResource ActionButton}" Background="Transparent"
+                            BorderBrush="{StaticResource InkBrush}" Click="RefreshButton_Click"
+                            ToolTip="Kijken welke opnames er op de camera staan" />
+                    <Button x:Name="StopButton" Content="Stoppen" Tag="{StaticResource StopIcon}" Visibility="Collapsed"
+                            Style="{StaticResource ActionButton}" Background="Transparent"
+                            BorderBrush="{StaticResource InkBrush}" Click="StopButton_Click" />
+                    <ToggleButton x:Name="DownloadNewButton" Content="Nieuwe ophalen" Margin="10,0,0,0"
+                                  Click="DownloadNewButton_Click"
+                                  ToolTip="Opnames van vandaag en gisteren vanzelf ophalen zodra de camera wakker is">
+                        <ToggleButton.Style>
+                            <Style TargetType="ToggleButton" BasedOn="{StaticResource ActionButton}">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="BorderBrush" Value="{StaticResource InkBrush}" />
+                                <Setter Property="Tag" Value="{StaticResource DownloadIcon}" />
+                                <Style.Triggers>
+                                    <Trigger Property="IsChecked" Value="True">
+                                        <Setter Property="Background" Value="White" />
+                                        <Setter Property="Tag" Value="{StaticResource CheckIcon}" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ToggleButton.Style>
+                    </ToggleButton>
+                    <ToggleButton x:Name="LiveButton" Tag="{StaticResource CameraIcon}" Margin="10,0"
+                                  ToolTip="Nu meekijken met de camera"
+                                  Checked="LiveButton_Changed" Unchecked="LiveButton_Changed">
+                        <ToggleButton.Style>
+                            <Style TargetType="ToggleButton" BasedOn="{StaticResource PrimaryButton}">
+                                <Setter Property="Background" Value="{StaticResource InkBrush}" />
+                                <Setter Property="Content" Value="Livebeeld" />
+                                <Style.Triggers>
+                                    <Trigger Property="IsChecked" Value="True">
+                                        <Setter Property="Content" Value="Livebeeld stoppen" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ToggleButton.Style>
+                    </ToggleButton>
+                    <Button x:Name="SettingsButton" Tag="{StaticResource SettingsIcon}" Padding="8,0"
+                            Style="{StaticResource PlainButton}" Click="SettingsButton_Click"
+                            ToolTip="Instellingen" AutomationProperties.Name="Instellingen" />
+                </StackPanel>
+                <TextBlock x:Name="StatusText" Text="Gereed" VerticalAlignment="Center" TextWrapping="Wrap" MaxHeight="40"
+                           TextTrimming="CharacterEllipsis" Margin="0,0,16,0" AutomationProperties.LiveSetting="Polite"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+            </DockPanel>
+        </Border>
 
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="250" MinWidth="150" />
+                <ColumnDefinition Width="340" MinWidth="260" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" MinWidth="200" />
+                <ColumnDefinition Width="*" MinWidth="700" />
             </Grid.ColumnDefinitions>
 
-            <TabControl x:Name="MediaTabs" Grid.Column="0" SelectionChanged="Selection_Changed">
+            <TabControl x:Name="MediaTabs" Grid.Column="0" SelectionChanged="Selection_Changed"
+                        ItemContainerStyle="{StaticResource MediaTab}">
+                <TabControl.Template>
+                    <ControlTemplate TargetType="TabControl">
+                        <DockPanel Background="{StaticResource PanelBrush}">
+                            <Border DockPanel.Dock="Top" Background="{StaticResource SoftBrush}" CornerRadius="8" Margin="16,16,16,8">
+                                <UniformGrid Rows="1" IsItemsHost="True" />
+                            </Border>
+                            <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"
+                                              Margin="0,88,0,0" />
+                        </DockPanel>
+                    </ControlTemplate>
+                </TabControl.Template>
                 <TabItem Header="Video's">
                     <ListBox x:Name="VideoList" Style="{StaticResource RecordingList}"
                              ItemsSource="{Binding Source={StaticResource VideosView}}">
@@ -120,17 +225,73 @@
                 </TabItem>
             </TabControl>
 
-            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" />
+            <TextBlock x:Name="EmptyText" Grid.Column="0" Text="Geen opnames om te tonen" Visibility="Collapsed"
+                       Margin="18,164,16,0" VerticalAlignment="Top" Foreground="{StaticResource MutedBrush}" />
 
-            <Grid x:Name="ContentPanel" Grid.Column="2">
-                <!-- Hidden and not Collapsed: the player needs its window before the first video starts. -->
-                <local:VideoPanel x:Name="VideoPanel" Visibility="Hidden"
-                                  LiveStarted="VideoPanel_LiveStarted" LiveEnded="VideoPanel_LiveEnded" />
-                <Image x:Name="PhotoImage" Visibility="Collapsed" />
-                <TextBlock x:Name="HintText" Text="Kies links een video of foto"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="Gray"
-                           TextAlignment="Center" TextWrapping="Wrap" Margin="12" />
-            </Grid>
+            <!-- Not inside the TabControl: a screen reader finds only the tabs and their content there. -->
+            <StackPanel Grid.Column="0" Height="84" Margin="16,64,16,0" VerticalAlignment="Top">
+                <CheckBox x:Name="OnlyFavoritesBox" Content="Alleen favorieten" Style="{StaticResource FilterBox}"
+                          Checked="FilterButton_Changed" Unchecked="FilterButton_Changed" />
+                <CheckBox x:Name="ShowLiveRecordingsButton" Content="Livebeeld-opnames tonen"
+                          Style="{StaticResource FilterBox}"
+                          ToolTip="De camera neemt ook op zolang iemand het livebeeld bekijkt"
+                          Checked="FilterButton_Changed" Unchecked="FilterButton_Changed" />
+                <CheckBox x:Name="ShowHiddenButton" Content="Verborgen tonen" Style="{StaticResource FilterBox}"
+                          ToolTip="Ook de opnames tonen die je hebt verborgen"
+                          Checked="FilterButton_Changed" Unchecked="FilterButton_Changed" />
+            </StackPanel>
+
+            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="{StaticResource PanelBrush}" />
+
+            <DockPanel Grid.Column="2" Margin="15,16,20,16">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                    <Button x:Name="NewerButton" DockPanel.Dock="Right" Tag="{StaticResource NewerIcon}" Padding="8,0"
+                            Style="{StaticResource ActionButton}" Click="NewerButton_Click" IsEnabled="False"
+                            ToolTip="Nieuwere opname" AutomationProperties.Name="Nieuwere opname" />
+                    <Button x:Name="OlderButton" DockPanel.Dock="Right" Tag="{StaticResource OlderIcon}" Padding="8,0"
+                            Margin="0,0,8,0" Style="{StaticResource ActionButton}" Click="OlderButton_Click" IsEnabled="False"
+                            ToolTip="Oudere opname" AutomationProperties.Name="Oudere opname" />
+                    <TextBlock x:Name="TitleText" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+
+                <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                    <Button x:Name="FolderButton" DockPanel.Dock="Right" Content="Map openen" Tag="{StaticResource FolderIcon}"
+                            Style="{StaticResource PlainButton}" Click="FolderButton_Click" />
+                    <StackPanel Orientation="Horizontal">
+                        <ToggleButton x:Name="FavoriteButton" Content="Favoriet" IsEnabled="False"
+                                      Tag="{StaticResource StarIcon}"
+                                      Checked="FavoriteButton_Changed" Unchecked="FavoriteButton_Changed">
+                            <ToggleButton.Style>
+                                <Style TargetType="ToggleButton" BasedOn="{StaticResource ActionButton}">
+                                    <Style.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter Property="Background" Value="{StaticResource YellowBrush}" />
+                                            <Setter Property="BorderBrush" Value="{StaticResource YellowBrush}" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ToggleButton.Style>
+                        </ToggleButton>
+                        <Button x:Name="HideButton" Content="Verbergen" Tag="{StaticResource HideIcon}" Margin="8,0"
+                                Style="{StaticResource ActionButton}" Click="HideButton_Click" IsEnabled="False"
+                                ToolTip="Gekozen opnames uit de lijst halen of weer terugzetten. Er wordt niets verwijderd." />
+                        <Button x:Name="DeleteButton" Content="Verwijderen" Tag="{StaticResource DeleteIcon}"
+                                Style="{StaticResource ActionButton}" Click="DeleteButton_Click" IsEnabled="False"
+                                ToolTip="Gekozen bestanden van deze computer naar de prullenbak verplaatsen (Delete)" />
+                    </StackPanel>
+                </DockPanel>
+
+                <Grid x:Name="ContentPanel" Background="#111611">
+                    <!-- Hidden and not Collapsed: the player needs its window before the first video starts. -->
+                    <local:VideoPanel x:Name="VideoPanel" Visibility="Hidden"
+                                      LiveStarted="VideoPanel_LiveStarted" LiveEnded="VideoPanel_LiveEnded" />
+                    <Image x:Name="PhotoImage" Visibility="Collapsed" />
+                    <TextBlock x:Name="HintText" Text="Kies links een video of foto" FontSize="18"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White"
+                               TextAlignment="Center" TextWrapping="Wrap" Margin="24" />
+                </Grid>
+            </DockPanel>
         </Grid>
     </DockPanel>
 </Window>
