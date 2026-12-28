@@ -462,6 +462,102 @@ public sealed class DownloaderTests : IDisposable
     }
 
     [Fact]
+    public async Task DownloadsARecordingThatJustEndedOnceItStopsGrowing()
+    {
+        var growing = AddFile("[M]", Now.AddSeconds(-20), Video, end: Now.AddSeconds(-10));
+        var time = new TestTime(Now);
+        var downloader = CreateDownloader(time: time);
+
+        await downloader.RunOnceAsync(onlyNew: true);
+        time.Now = Now.AddSeconds(5);
+        var video = growing with { EndTime = Now };
+        _fake.Files[0] = (video, Video);
+        await downloader.RunOnceAsync(onlyNew: true);
+        Assert.Equal(0, DownloadCount);
+
+        time.Now = Now.AddSeconds(10);
+        await downloader.RunOnceAsync(onlyNew: true);
+        Assert.Equal(video, Assert.Single(Downloaded(MediaType.Video)).Recording);
+    }
+
+    [Fact]
+    public async Task KeepsLookingForTheVideoOfTheBirdThatWokeTheCamera()
+    {
+        _fake.IsAsleep = true;
+        var time = new TestTime(Now);
+        using var source = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var options = new DownloaderOptions
+        {
+            ReservedSpace = 0,
+            RetryInterval = TimeSpan.FromMilliseconds(10),
+            PauseAfterRound = TimeSpan.FromHours(1),
+            SettlePause = TimeSpan.FromMilliseconds(10),
+        };
+        Recording? video = null;
+        var progress = new SynchronousProgress(status =>
+        {
+            if (status.State == DownloadState.Unreachable)
+            {
+                _fake.IsAsleep = false;
+            }
+
+            if (status.State == DownloadState.UpToDate)
+            {
+                video ??= AddFile("[M]", Now.AddSeconds(-8), Video);
+                time.Now += TimeSpan.FromSeconds(5);
+            }
+
+            if (status.Saved is not null)
+            {
+                source.Cancel();
+            }
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => new Downloader(new Camera(_fake.Options()), _library, options, time).RunAsync(progress, source.Token, onlyNew: true));
+
+        Assert.Equal(video, Assert.Single(Downloaded(MediaType.Video)).Recording);
+    }
+
+    [Fact]
+    public async Task SeesTheNextBirdDuringThePauseAfterARound()
+    {
+        using var source = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var cameraOptions = _fake.Options();
+        var options = new DownloaderOptions
+        {
+            ReservedSpace = 0,
+            RetryInterval = TimeSpan.FromMilliseconds(10),
+            PauseAfterRound = TimeSpan.FromHours(1),
+        };
+        Recording? video = null;
+        var progress = new SynchronousProgress(status =>
+        {
+            if (status.State == DownloadState.UpToDate && video is null)
+            {
+                _fake.ClosePort();
+            }
+
+            if (status.State == DownloadState.Unreachable && video is null)
+            {
+                video = AddFile("[M]", Now.AddMinutes(-2), Video);
+                _fake.OpenPort(cameraOptions.Port);
+            }
+
+            if (status.Saved is not null)
+            {
+                source.Cancel();
+            }
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => new Downloader(new Camera(cameraOptions), _library, options, new TestTime(Now)).RunAsync(progress, source.Token, onlyNew: true));
+
+        Assert.NotNull(video);
+        Assert.Equal(video, Assert.Single(Downloaded(MediaType.Video)).Recording);
+    }
+
+    [Fact]
     public async Task KeepsARecordingHiddenWhenTheListIsUpdated()
     {
         var video = AddFile("[M]", Now.AddHours(-1), Video);
