@@ -43,9 +43,10 @@ public sealed class RecordingLibrary
                 Refusals INTEGER NOT NULL DEFAULT 0,
                 Path TEXT,
                 IsFavorite INTEGER NOT NULL DEFAULT 0,
-                IsHidden INTEGER NOT NULL DEFAULT 0
+                IsHidden INTEGER NOT NULL DEFAULT 0,
+                IsRemoved INTEGER NOT NULL DEFAULT 0
             );
-            PRAGMA user_version = 2;
+            PRAGMA user_version = 3;
             """);
         AddMissingColumns();
     }
@@ -57,14 +58,18 @@ public sealed class RecordingLibrary
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
-        using var command = CreateCommand(
-            connection, "SELECT COUNT(*) FROM pragma_table_info('Recordings') WHERE name = 'IsHidden'");
-        command.Transaction = transaction;
 
-        if (command.ExecuteScalar() is 0L)
+        foreach (var column in new[] { "IsHidden", "IsRemoved" })
         {
-            command.CommandText = "ALTER TABLE Recordings ADD COLUMN IsHidden INTEGER NOT NULL DEFAULT 0";
-            command.ExecuteNonQuery();
+            using var command = CreateCommand(
+                connection, $"SELECT COUNT(*) FROM pragma_table_info('Recordings') WHERE name = '{column}'");
+            command.Transaction = transaction;
+
+            if (command.ExecuteScalar() is 0L)
+            {
+                command.CommandText = $"ALTER TABLE Recordings ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0";
+                command.ExecuteNonQuery();
+            }
         }
 
         transaction.Commit();
@@ -118,13 +123,18 @@ public sealed class RecordingLibrary
     /// <summary>
     /// What still has to be downloaded: photos, then motion videos, then the rest, each newest first.
     /// Recordings that failed before come last, so they never hold up the others.
+    /// What the user removed or hid is not wanted, so it is not in here.
     /// </summary>
     public IReadOnlyList<Recording> GetPending()
     {
         using var connection = Open();
         using var command = CreateCommand(
             connection,
-            "SELECT * FROM Recordings WHERE Path IS NULL AND Refusals < $max ORDER BY Attempts, BeginTime DESC",
+            """
+            SELECT * FROM Recordings
+            WHERE Path IS NULL AND Refusals < $max AND NOT IsRemoved AND NOT IsHidden
+            ORDER BY Attempts, BeginTime DESC
+            """,
             ("$max", MaxRefusals));
         using var reader = command.ExecuteReader();
         var pending = new List<(int Attempts, Recording Recording)>();
@@ -186,15 +196,18 @@ public sealed class RecordingLibrary
         }
 
         Execute(
-            "UPDATE Recordings SET Path = $path WHERE FileName = $fileName",
+            "UPDATE Recordings SET Path = $path, IsRemoved = 0 WHERE FileName = $fileName",
             ("$path", path), ("$fileName", recording.FileName));
 
         return new StoredRecording(recording, Path.Combine(_folder, path), IsFavorite: false);
     }
 
-    /// <summary>Remembers that the file is no longer on this computer, so it can be downloaded again.</summary>
+    /// <summary>
+    /// Remembers that the user removed the file from this computer.
+    /// It can be downloaded again, but only when the user asks for it.
+    /// </summary>
     public void MarkRemoved(Recording recording) =>
-        Execute("UPDATE Recordings SET Path = NULL WHERE FileName = $fileName", ("$fileName", recording.FileName));
+        Execute("UPDATE Recordings SET Path = NULL, IsRemoved = 1 WHERE FileName = $fileName", ("$fileName", recording.FileName));
 
     public void SetFavorite(Recording recording, bool isFavorite) =>
         Execute(

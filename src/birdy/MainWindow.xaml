@@ -67,6 +67,8 @@
                 <Button x:Name="RefreshButton" Content="Lijst vernieuwen" Click="RefreshButton_Click"
                         ToolTip="Kijken welke opnames er op de camera staan" />
                 <Button x:Name="StopButton" Content="Stoppen" Click="StopButton_Click" IsEnabled="False" />
+                <ToggleButton x:Name="DownloadNewButton" Content="Nieuwe ophalen" Click="DownloadNewButton_Click"
+                              ToolTip="Opnames van vandaag en gisteren vanzelf ophalen zodra de camera wakker is" />
                 <ToggleButton x:Name="LiveButton" Content="Livebeeld" ToolTip="Nu meekijken met de camera"
                               Checked="LiveButton_Changed" Unchecked="LiveButton_Changed" />
                 <Separator />

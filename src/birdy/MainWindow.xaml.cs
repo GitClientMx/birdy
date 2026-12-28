@@ -34,6 +34,8 @@ public partial class MainWindow : Window
     private Downloader? _downloader;
     private CancellationTokenSource? _refresh;
     private CancellationTokenSource? _fetch;
+    private CancellationTokenSource? _downloadNew;
+    private DownloadState? _downloadNewState;
     private CancellationTokenSource? _live;
     private LiveServer? _liveServer;
     private RecordingItem? _shown;
@@ -56,6 +58,7 @@ public partial class MainWindow : Window
         base.OnClosing(e);
         _refresh?.Cancel();
         _fetch?.Cancel();
+        _downloadNew?.Cancel();
         StopLive();
         VideoPanel.Shutdown();
     }
@@ -77,6 +80,7 @@ public partial class MainWindow : Window
 
     private void OpenLibrary()
     {
+        _downloadNew?.Cancel();
         _library = null;
         _downloader = null;
         _videos = [];
@@ -98,13 +102,19 @@ public partial class MainWindow : Window
         ((CollectionViewSource)Resources["VideosView"]).Source = _videos;
         ((CollectionViewSource)Resources["PhotosView"]).Source = _photos;
         ShowSelected();
+        DownloadNewButton.IsChecked = _settings.DownloadNew;
+
+        if (_settings.DownloadNew)
+        {
+            _ = DownloadNewAsync();
+        }
     }
 
     private Downloader? GetDownloader()
     {
         if (_downloader is null && _library is not null && GetCameraOptions() is { } options)
         {
-            _downloader = new Downloader(new Camera(options), _library);
+            _downloader = new Downloader(new Camera(options), _library, new DownloaderOptions { OnlyNew = true });
         }
 
         return _downloader;
@@ -158,13 +168,135 @@ public partial class MainWindow : Window
         SetStatus(status);
     }
 
-    private void ShowProgress(DownloadStatus status)
+    private void DownloadNewButton_Click(object sender, RoutedEventArgs e)
+    {
+        var isOn = DownloadNewButton.IsChecked == true;
+        _settings = _settings with { DownloadNew = isOn };
+        _downloadNew?.Cancel();
+
+        try
+        {
+            _settings.Save(AppSettings.DefaultPath);
+        }
+        catch (Exception exception) when (IsStorageError(exception))
+        {
+            SetStatus($"De keuze is niet te bewaren: {exception.Message}");
+        }
+
+        if (!isOn)
+        {
+            SetStatus(CountText());
+        }
+        else if (GetDownloader() is null)
+        {
+            ShowSettings(); // Saving the settings also starts the download.
+            DownloadNewButton.IsChecked = _downloadNew is not null;
+        }
+        else
+        {
+            _ = DownloadNewAsync();
+        }
+    }
+
+    /// <summary>Downloads new recordings whenever the camera is awake, until it is cancelled.</summary>
+    private async Task DownloadNewAsync()
+    {
+        if (GetDownloader() is not { } downloader)
+        {
+            return;
+        }
+
+        using var source = new CancellationTokenSource();
+        _downloadNew = source;
+        _downloadNewState = null;
+        var library = _library;
+        var progress = new Progress<DownloadStatus>(status =>
+        {
+            // After another folder was chosen, a late report is not about this list.
+            if (_library == library)
+            {
+                AddFound(status);
+                ShowSaved(status.Saved);
+                ShowDownloadNewStatus(status, isRunning: _downloadNew == source);
+            }
+        });
+
+        try
+        {
+            await Task.Run(() => downloader.RunAsync(progress, source.Token));
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            if (_downloadNew == source)
+            {
+                DownloadNewButton.IsChecked = false;
+                SetStatus($"{Describe(exception)} Nieuwe opnames ophalen is gestopt.");
+            }
+        }
+        finally
+        {
+            if (_downloadNew == source)
+            {
+                _downloadNew = null;
+            }
+        }
+    }
+
+    private void ShowDownloadNewStatus(DownloadStatus status, bool isRunning)
+    {
+        // A sleeping camera is tried every few seconds; that must not cover other messages again and again.
+        if (!isRunning || _refresh is not null || status.State == DownloadState.Listing
+            || (status.State == DownloadState.Unreachable && _downloadNewState == DownloadState.Unreachable))
+        {
+            return;
+        }
+
+        _downloadNewState = status.State;
+        SetStatus(status.State switch
+        {
+            DownloadState.Unreachable =>
+                $"De camera slaapt. Nieuwe opnames komen vanzelf zodra hij wakker is. {CountText()}",
+            DownloadState.Downloading => $"Nieuwe opnames ophalen… {status.Completed} van {status.Total}",
+            DownloadState.Failed when status.Error is { } error => Describe(error),
+            _ => $"Bijgewerkt om {DateTime.Now:HH:mm}: {CountText()}",
+        });
+    }
+
+    private void ShowSaved(StoredRecording? saved)
+    {
+        if (saved is null || (saved.Recording.Media == MediaType.Video ? _videos : _photos)
+            .FirstOrDefault(item => item.Recording.FileName == saved.Recording.FileName) is not { } item)
+        {
+            return;
+        }
+
+        item.Path = saved.Path;
+        DeleteButton.IsEnabled = SelectedFiles.Count > 0;
+
+        // The user was waiting for this one, so it does not have to be downloaded again.
+        if (item == _shown && _fetch is { } fetch)
+        {
+            _fetch = null;
+            fetch.Cancel();
+            ShowFile(saved.Recording.Media, saved.Path!);
+        }
+    }
+
+    private void AddFound(DownloadStatus status)
     {
         foreach (var recording in status.Found ?? [])
         {
             (recording.Media == MediaType.Video ? _videos : _photos)
                 .Add(new RecordingItem(new StoredRecording(recording, Path: null, IsFavorite: false)));
         }
+    }
+
+    private void ShowProgress(DownloadStatus status)
+    {
+        AddFound(status);
 
         // A report can still arrive after stopping.
         if (_refresh is { IsCancellationRequested: false })
