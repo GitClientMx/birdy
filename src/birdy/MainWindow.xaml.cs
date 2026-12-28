@@ -6,9 +6,11 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using birdy.Core;
 using Microsoft.Data.Sqlite;
+using Microsoft.VisualBasic.FileIO;
 
 namespace birdy;
 
@@ -42,8 +44,12 @@ public partial class MainWindow : Window
         Loaded += (_, _) => LoadSettings();
     }
 
-    private RecordingItem? SelectedItem =>
-        (MediaTabs.SelectedIndex == 0 ? VideoList : PhotoList).SelectedItem as RecordingItem;
+    private ListBox CurrentList => MediaTabs.SelectedIndex == 0 ? VideoList : PhotoList;
+
+    private RecordingItem? SelectedItem => CurrentList.SelectedItem as RecordingItem;
+
+    private List<RecordingItem> SelectedFiles =>
+        CurrentList.SelectedItems.Cast<RecordingItem>().Where(item => item.Path is not null).ToList();
 
     protected override void OnClosing(CancelEventArgs e)
     {
@@ -331,6 +337,64 @@ public partial class MainWindow : Window
         FavoriteButton.IsChecked = item.IsFavorite;
     }
 
+    private void List_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Delete && DeleteButton.IsEnabled)
+        {
+            e.Handled = true;
+            DeleteButton_Click(sender, e);
+        }
+    }
+
+    private void DeleteButton_Click(object sender, RoutedEventArgs e)
+    {
+        var items = SelectedFiles;
+        var question = (items.Count == 1 ? "Dit bestand" : $"Deze {items.Count} bestanden")
+            + " van deze computer naar de prullenbak verplaatsen?\n\n"
+            + "Op de SD-kaart van de camera verandert er niets. Zolang een opname daar nog staat, kun je hem opnieuw ophalen.";
+
+        if (items.Count > 0 && MessageBox.Show(
+            this, question, "Verwijderen", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel)
+            == MessageBoxResult.OK)
+        {
+            _ = DeleteFilesAsync(items);
+        }
+    }
+
+    private async Task DeleteFilesAsync(IReadOnlyList<RecordingItem> items)
+    {
+        if (_library is not { } library)
+        {
+            return;
+        }
+
+        // Without a selection birdy does not download the recording again right away.
+        CurrentList.UnselectAll();
+        await VideoPanel.Stop();
+        var deleted = 0;
+
+        try
+        {
+            foreach (var item in items)
+            {
+                if (File.Exists(item.Path))
+                {
+                    FileSystem.DeleteFile(item.Path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                }
+
+                library.MarkRemoved(item.Recording);
+                item.Path = null;
+                deleted++;
+            }
+
+            SetStatus(deleted == 1 ? "1 bestand verwijderd" : $"{deleted} bestanden verwijderd");
+        }
+        catch (Exception exception) when (IsStorageError(exception) || exception is OperationCanceledException)
+        {
+            SetStatus($"{deleted} van {items.Count} bestanden verwijderd. {exception.Message}");
+        }
+    }
+
     private void FolderButton_Click(object sender, RoutedEventArgs e)
     {
         if (_library is not null)
@@ -361,6 +425,7 @@ public partial class MainWindow : Window
         var item = SelectedItem;
         FavoriteButton.IsEnabled = item is not null;
         FavoriteButton.IsChecked = item?.IsFavorite ?? false;
+        DeleteButton.IsEnabled = SelectedFiles.Count > 0;
 
         if (item == _shown)
         {
@@ -422,6 +487,7 @@ public partial class MainWindow : Window
             // On another thread, because the library reads and writes files without async.
             var saved = await Task.Run(() => downloader.DownloadAsync(item.Recording, progress, source.Token));
             item.Path = saved.Path;
+            DeleteButton.IsEnabled = SelectedFiles.Count > 0;
 
             if (_fetch == source)
             {

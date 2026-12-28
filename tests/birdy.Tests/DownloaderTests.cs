@@ -310,6 +310,29 @@ public sealed class DownloaderTests : IDisposable
     }
 
     [Fact]
+    public async Task DownloadsARemovedFileAgainAndKeepsTheFavorite()
+    {
+        var video = AddFile("[M]", Now.AddHours(-1), Video);
+        var downloader = CreateDownloader();
+        var saved = await downloader.DownloadAsync(await ListOneAsync(downloader));
+        _library.SetFavorite(video, true);
+        File.Delete(saved.Path!);
+
+        _library.MarkRemoved(video);
+
+        Assert.Equal(new StoredRecording(video, Path: null, IsFavorite: true), Assert.Single(_library.GetRecordings(MediaType.Video)));
+        await downloader.DownloadAsync(video);
+        Assert.True(File.Exists(Assert.Single(Downloaded(MediaType.Video)).Path));
+
+        async Task<Recording> ListOneAsync(Downloader source)
+        {
+            await source.RefreshAsync();
+
+            return Assert.Single(_library.GetRecordings(MediaType.Video)).Recording;
+        }
+    }
+
+    [Fact]
     public async Task RemembersFavorites()
     {
         var video = AddFile("[M]", Now.AddHours(-1), Video);
