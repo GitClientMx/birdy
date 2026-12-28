@@ -6,7 +6,30 @@
         xmlns:local="clr-namespace:birdy"
         mc:Ignorable="d"
         Title="MainWindow" Height="450" Width="800">
-    <Grid>
+    <DockPanel>
+        <ToolBarTray DockPanel.Dock="Top">
+            <ToolBar x:Name="MainToolBar" MinHeight="32" />
+        </ToolBarTray>
 
-    </Grid>
+        <StatusBar DockPanel.Dock="Bottom">
+            <StatusBarItem x:Name="StatusText" Content="Gereed" />
+        </StatusBar>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="250" MinWidth="150" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" MinWidth="200" />
+            </Grid.ColumnDefinitions>
+
+            <TabControl x:Name="MediaTabs" Grid.Column="0">
+                <TabItem Header="Video's" />
+                <TabItem Header="Foto's" />
+            </TabControl>
+
+            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" />
+
+            <ContentControl x:Name="ContentPanel" Grid.Column="2" />
+        </Grid>
+    </DockPanel>
 </Window>
