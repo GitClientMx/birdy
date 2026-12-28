@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 namespace birdy.Core;
 
 /// <summary>A known recording. Path is a JPEG or an AVI file, or null when it is only on the camera.</summary>
-public sealed record StoredRecording(Recording Recording, string? Path, bool IsFavorite);
+public sealed record StoredRecording(Recording Recording, string? Path, bool IsFavorite, bool IsHidden = false);
 
 /// <summary>
 /// The recordings on this computer: files in a folder, and a database that also knows what still has to be downloaded.
@@ -42,13 +42,33 @@ public sealed class RecordingLibrary
                 Attempts INTEGER NOT NULL DEFAULT 0,
                 Refusals INTEGER NOT NULL DEFAULT 0,
                 Path TEXT,
-                IsFavorite INTEGER NOT NULL DEFAULT 0
+                IsFavorite INTEGER NOT NULL DEFAULT 0,
+                IsHidden INTEGER NOT NULL DEFAULT 0
             );
-            PRAGMA user_version = 1;
+            PRAGMA user_version = 2;
             """);
+        AddMissingColumns();
     }
 
     public long FreeSpace => new DriveInfo(_folder).AvailableFreeSpace;
+
+    // Looks at the columns and not at user_version, because an older birdy sets that back to 1.
+    private void AddMissingColumns()
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        using var command = CreateCommand(
+            connection, "SELECT COUNT(*) FROM pragma_table_info('Recordings') WHERE name = 'IsHidden'");
+        command.Transaction = transaction;
+
+        if (command.ExecuteScalar() is 0L)
+        {
+            command.CommandText = "ALTER TABLE Recordings ADD COLUMN IsHidden INTEGER NOT NULL DEFAULT 0";
+            command.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+    }
 
     /// <summary>
     /// Remembers recordings that are on the camera, and returns those that are new.
@@ -136,7 +156,8 @@ public sealed class RecordingLibrary
             recordings.Add(new StoredRecording(
                 ReadRecording(reader),
                 reader.IsDBNull(path) ? null : Path.Combine(_folder, reader.GetString(path)),
-                reader.GetBoolean(reader.GetOrdinal("IsFavorite"))));
+                reader.GetBoolean(reader.GetOrdinal("IsFavorite")),
+                reader.GetBoolean(reader.GetOrdinal("IsHidden"))));
         }
 
         return recordings;
@@ -188,6 +209,12 @@ public sealed class RecordingLibrary
         Execute(
             "UPDATE Recordings SET Attempts = Attempts + 1, Refusals = Refusals + $refusal WHERE FileName = $fileName",
             ("$refusal", isRefusal ? 1 : 0), ("$fileName", recording.FileName));
+
+    /// <summary>A hidden recording stays in the database, so it does not come back when the list is updated.</summary>
+    public void SetHidden(Recording recording, bool isHidden) =>
+        Execute(
+            "UPDATE Recordings SET IsHidden = $hidden WHERE FileName = $fileName",
+            ("$hidden", isHidden), ("$fileName", recording.FileName));
 
     private static int Priority(Recording recording) =>
         recording.Media == MediaType.Photo ? 0 : recording.Trigger == RecordingTrigger.Motion ? 1 : 2;

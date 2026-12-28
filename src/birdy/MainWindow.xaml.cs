@@ -177,23 +177,28 @@ public partial class MainWindow : Window
 
     private string CountText()
     {
-        var hidden = _videos.Count(item => !IsShown(item));
-        var hiddenText = hidden > 0 ? $" ({hidden} livebeeld-opnames verborgen)" : "";
+        var videos = _videos.Count(IsShown);
+        var photos = _photos.Count(IsShown);
+        var notShown = _videos.Count + _photos.Count - videos - photos;
 
-        return $"{_videos.Count - hidden} video's{hiddenText} en {_photos.Count} foto's";
+        return $"{videos} video's en {photos} foto's" + (notShown > 0 ? $" ({notShown} opnames niet getoond)" : "");
     }
 
-    // A favorite always stays visible, also when it was recorded during the live view.
+    // A favorite stays visible when it was recorded during the live view, but not when the user hides it.
     private bool IsShown(RecordingItem item) =>
-        ShowLiveRecordingsButton.IsChecked == true
-        || item.IsFavorite
-        || item.Recording.Trigger != RecordingTrigger.LiveView;
+        (ShowHiddenButton.IsChecked == true || !item.IsHidden)
+        && (ShowLiveRecordingsButton.IsChecked == true
+            || item.IsFavorite
+            || item.Recording.Trigger != RecordingTrigger.LiveView);
 
-    private void VideosView_Filter(object sender, FilterEventArgs e) => e.Accepted = IsShown((RecordingItem)e.Item);
+    private void RecordingsView_Filter(object sender, FilterEventArgs e) => e.Accepted = IsShown((RecordingItem)e.Item);
 
-    private void ShowLiveRecordingsButton_Changed(object sender, RoutedEventArgs e)
+    private void FilterButton_Changed(object sender, RoutedEventArgs e) => RefreshLists();
+
+    private void RefreshLists()
     {
         ((CollectionViewSource)Resources["VideosView"]).View.Refresh();
+        ((CollectionViewSource)Resources["PhotosView"]).View.Refresh();
 
         // While the list is being updated, the next report shows the new numbers.
         if (_refresh is null)
@@ -337,6 +342,35 @@ public partial class MainWindow : Window
         FavoriteButton.IsChecked = item.IsFavorite;
     }
 
+    private void HideButton_Click(object sender, RoutedEventArgs e)
+    {
+        var items = CurrentList.SelectedItems.Cast<RecordingItem>().ToList();
+        var isHidden = !items.All(item => item.IsHidden);
+
+        if (_library is null)
+        {
+            return;
+        }
+
+        CurrentList.UnselectAll();
+
+        try
+        {
+            foreach (var item in items)
+            {
+                _library.SetHidden(item.Recording, isHidden);
+                item.IsHidden = isHidden;
+            }
+
+            RefreshLists();
+        }
+        catch (SqliteException exception)
+        {
+            RefreshLists();
+            SetStatus($"Verbergen lukt niet: {exception.Message}");
+        }
+    }
+
     private void List_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Delete && DeleteButton.IsEnabled)
@@ -426,6 +460,10 @@ public partial class MainWindow : Window
         FavoriteButton.IsEnabled = item is not null;
         FavoriteButton.IsChecked = item?.IsFavorite ?? false;
         DeleteButton.IsEnabled = SelectedFiles.Count > 0;
+        HideButton.IsEnabled = item is not null;
+        HideButton.Content = item is not null && CurrentList.SelectedItems.Cast<RecordingItem>().All(selected => selected.IsHidden)
+            ? "Niet meer verbergen"
+            : "Verbergen";
 
         if (item == _shown)
         {
