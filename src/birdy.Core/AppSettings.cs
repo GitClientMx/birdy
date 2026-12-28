@@ -13,6 +13,8 @@ public sealed record AppSettings
 
     public string CameraHost { get; init; } = "";
     public int CameraPort { get; init; } = 34567;
+    /// <summary>A birdy server to read the library from, like http://192.168.1.16:8080. Empty means talk to the camera directly.</summary>
+    public string ServerAddress { get; init; } = "";
     /// <summary>The go2rtc program for the live view, or empty when the user did not choose it.</summary>
     public string Go2RtcPath { get; init; } = "";
     /// <summary>Whether new recordings are downloaded without asking, as soon as the camera is awake.</summary>

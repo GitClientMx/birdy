@@ -47,6 +47,10 @@
                     Style="{StaticResource ActionButton}" Click="BrowseButton_Click" />
             <TextBox x:Name="FolderBox" TabIndex="4" />
         </DockPanel>
+        <Label Content="_Server (optioneel)" Target="{Binding ElementName=ServerBox}" />
+        <TextBox x:Name="ServerBox" TabIndex="10" />
+        <TextBlock Text="Laat leeg om de camera rechtstreeks te gebruiken. Met een adres als http://192.168.1.16:8080 toont birdy de opnames die de server verzamelt."
+                   Foreground="{StaticResource MutedBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,8,0,0" />
         <Label Content="_go2rtc, alleen nodig voor livebeeld" Target="{Binding ElementName=Go2RtcBox}" />
         <DockPanel>
             <Button DockPanel.Dock="Right" Content="Bladeren…" Margin="8,0,0,0" TabIndex="7"

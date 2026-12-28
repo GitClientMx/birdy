@@ -86,7 +86,8 @@ public sealed class RecordingItem(StoredRecording stored, Action<RecordingItem> 
     {
         get
         {
-            if (Path is not null && !_hasRequestedThumbnail)
+            // In server mode a thumbnail exists before the file is on this computer, so do not wait for a path.
+            if (!_hasRequestedThumbnail)
             {
                 _hasRequestedThumbnail = true;
                 requestThumbnail(this);
