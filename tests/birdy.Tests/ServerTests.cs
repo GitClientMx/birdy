@@ -123,6 +123,15 @@ public sealed class ServerTests : IDisposable
         Assert.False(await client.RequestDownloadAsync(recording.FileName));
     }
 
+    [Fact]
+    public async Task HasNoThumbnailForAVideoThatIsNotDownloadedYet()
+    {
+        var recording = Motion(Now.AddHours(-1));
+        _library.Add([recording]);
+
+        Assert.Null(await new ServerClient(_client).GetThumbnailAsync(recording.FileName));
+    }
+
     private static Recording Motion(DateTime begin) => new(
         $"/idea0/{begin:yyyy-MM-dd}/001/{begin:HH.mm.ss}[M][@d7e][0].h264", MediaType.Video, begin, begin.AddSeconds(8), 1);
 }

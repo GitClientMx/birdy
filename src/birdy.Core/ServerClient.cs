@@ -33,6 +33,22 @@ public sealed class ServerClient(HttpClient http)
         return await response.Content.ReadAsByteArrayAsync(cancellationToken);
     }
 
+    /// <summary>A small image for the recording, or null when the server has none (for example a video not downloaded yet).</summary>
+    public async Task<byte[]?> GetThumbnailAsync(string fileName, CancellationToken cancellationToken = default)
+    {
+        using var response = await http.GetAsync(
+            $"api/thumbnail?name={Uri.EscapeDataString(fileName)}", cancellationToken);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        response.EnsureSuccessStatusCode();
+
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
     public Task SetFavoriteAsync(string fileName, bool value, CancellationToken cancellationToken = default) =>
         PostAsync("api/favorite", new ToggleRequest(fileName, value), cancellationToken);
 
