@@ -42,6 +42,12 @@ public sealed class DownloaderOptions
     /// <summary>How long to stay connected at most after the camera woke up, to wait for the video of the bird.</summary>
     public TimeSpan HoldTime { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>In onlyNew mode, how many days back missing recordings are still fetched on their own.</summary>
+    public int BacklogDays { get; init; } = 7;
+
+    /// <summary>In onlyNew mode, the most recordings to fetch in one wake, so the camera can sleep again soon.</summary>
+    public int MaxDownloadsPerWake { get; init; } = 50;
+
     /// <summary>How far back the first list goes.</summary>
     public int HistoryInMonths { get; init; } = 24;
 
@@ -207,7 +213,7 @@ public sealed class Downloader(
 
     /// <summary>
     /// Asks for new recordings and downloads everything that is missing, or with onlyNew
-    /// only what the camera recorded today and yesterday because something moved.
+    /// what moved in the last few days, newest first and at most a set number per wake.
     /// Returns whether a video of movement is not complete yet, so it may follow soon.
     /// </summary>
     public async Task<bool> RunOnceAsync(
@@ -216,7 +222,13 @@ public sealed class Downloader(
         progress?.Report(new DownloadStatus(DownloadState.Listing));
         var isSettling = await UpdateListAsync(withHistory: !onlyNew, progress, cancellationToken);
 
-        var pending = library.GetPending().Where(recording => !onlyNew || IsNew(recording)).ToList();
+        var pending = library.GetPending();
+
+        if (onlyNew)
+        {
+            // Catch up the last few days after the computer was off, but not so many at once that the camera cannot sleep.
+            pending = pending.Where(WantsNow).Take(_options.MaxDownloadsPerWake).ToList();
+        }
         var completed = 0;
         var failuresInARow = 0;
 
@@ -247,8 +259,9 @@ public sealed class Downloader(
 
     private DateTime StartOfYesterday => _timeProvider.GetLocalNow().Date.AddDays(-1);
 
-    private bool IsNew(Recording recording) =>
-        recording.BeginTime >= StartOfYesterday && recording.Trigger != RecordingTrigger.LiveView;
+    private bool WantsNow(Recording recording) =>
+        recording.Trigger != RecordingTrigger.LiveView
+        && recording.BeginTime >= LocalNow.Date.AddDays(-_options.BacklogDays);
 
     private async Task<T> RetryWhileUnreachableAsync<T>(
         Func<Task<T>> action, IProgress<DownloadStatus>? progress, CancellationToken cancellationToken)

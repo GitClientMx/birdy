@@ -383,7 +383,7 @@ public sealed class DownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task ListsWhatWasRecordedWhileTheComputerWasOffWithoutDownloadingIt()
+    public async Task DownloadsWhatWasRecordedWhileTheComputerWasOff()
     {
         var known = AddFile("[M]", Now.AddDays(-6), Video);
         var missed = AddFile("[M]", Now.AddDays(-4), Video);
@@ -392,7 +392,37 @@ public sealed class DownloaderTests : IDisposable
         await CreateDownloader().RunOnceAsync(onlyNew: true);
 
         Assert.Equal([missed, known], _library.GetRecordings(MediaType.Video).Select(item => item.Recording));
-        Assert.Equal(0, DownloadCount);
+        Assert.Equal([missed, known], Downloaded(MediaType.Video).Select(item => item.Recording));
+    }
+
+    [Fact]
+    public async Task LeavesRecordingsOlderThanTheBacklogForAClick()
+    {
+        var recent = AddFile("[M]", Now.AddDays(-3), Video);
+        var old = AddFile("[M]", Now.AddDays(-20), Video);
+        _library.Add([recent, old]);
+
+        await CreateDownloader().RunOnceAsync(onlyNew: true);
+
+        Assert.Equal([recent, old], _library.GetRecordings(MediaType.Video).Select(item => item.Recording));
+        Assert.Equal(recent, Assert.Single(Downloaded(MediaType.Video)).Recording);
+    }
+
+    [Fact]
+    public async Task DownloadsAtMostTheWakeLimitAndGetsTheRestNextWake()
+    {
+        var newest = AddFile("[M]", Now.AddHours(-1), Video);
+        var middle = AddFile("[M]", Now.AddHours(-2), Video);
+        var oldest = AddFile("[M]", Now.AddHours(-3), Video);
+        var options = new DownloaderOptions { ReservedSpace = 0, MaxDownloadsPerWake = 2 };
+        var downloader = new Downloader(new Camera(_fake.Options()), _library, options, new TestTime(Now));
+
+        await downloader.RunOnceAsync(onlyNew: true);
+        Assert.Equal(2, DownloadCount);
+        Assert.Equal([newest, middle], Downloaded(MediaType.Video).Select(item => item.Recording));
+
+        await downloader.RunOnceAsync(onlyNew: true);
+        Assert.Equal([newest, middle, oldest], Downloaded(MediaType.Video).Select(item => item.Recording));
     }
 
     [Fact]

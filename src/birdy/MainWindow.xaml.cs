@@ -111,7 +111,7 @@ public partial class MainWindow : Window
             _videos = new(library.GetRecordings(MediaType.Video).Select(CreateItem));
             _photos = new(library.GetRecordings(MediaType.Photo).Select(CreateItem));
             _library = library;
-            SetStatus(CountText());
+            SetStatus(CountText() + OnCameraText());
         }
         catch (Exception exception) when (IsStorageError(exception))
         {
@@ -284,7 +284,7 @@ public partial class MainWindow : Window
         SetStatus(status.State switch
         {
             DownloadState.Unreachable =>
-                $"De camera slaapt. Nieuwe opnames komen vanzelf zodra hij wakker is. {CountText()}",
+                $"De camera slaapt. Nieuwe opnames komen vanzelf zodra hij wakker is.{OnCameraText()} {CountText()}",
             DownloadState.Downloading => $"Nieuwe opnames ophalen… {status.Completed} van {status.Total}",
             DownloadState.Failed when status.Error is { } error => Describe(error),
             _ => $"Bijgewerkt om {DateTime.Now:HH:mm}: {CountText()}",
@@ -357,6 +357,14 @@ public partial class MainWindow : Window
 
         return $"{videos} video's en {photos} foto's" + (notShown > 0 ? $" ({notShown} opnames niet getoond)" : "");
     }
+
+    // Recordings the user can see in the list but that are still only on the camera.
+    private int PendingOnCamera() => _videos.Concat(_photos).Count(item => item.Path is null && IsShown(item));
+
+    private string OnCameraText() =>
+        PendingOnCamera() is > 0 and var pending
+            ? $" Er staan nog {pending} opnames op de camera; maak hem wakker met de iCSee-app om ze op te halen."
+            : "";
 
     // A favorite stays visible when it was recorded during the live view, but not when the user hides it.
     private bool IsShown(RecordingItem item) =>
