@@ -89,18 +89,9 @@ public partial class MainWindow : Window
             SetStatus($"De map met opnames is niet te openen: {exception.Message}");
         }
 
-        ShowList("VideosView", _videos);
-        ShowList("PhotosView", _photos);
+        ((CollectionViewSource)Resources["VideosView"]).Source = _videos;
+        ((CollectionViewSource)Resources["PhotosView"]).Source = _photos;
         ShowSelected();
-    }
-
-    private void ShowList(string viewKey, ObservableCollection<RecordingItem> items)
-    {
-        var view = (CollectionViewSource)Resources[viewKey];
-        view.Source = items;
-
-        // Without this the first recording would be selected, and a video would start by itself.
-        view.View.MoveCurrentToPosition(-1);
     }
 
     private Downloader? GetDownloader()
@@ -178,7 +169,32 @@ public partial class MainWindow : Window
         }
     }
 
-    private string CountText() => $"{_videos.Count} video's en {_photos.Count} foto's";
+    private string CountText()
+    {
+        var hidden = _videos.Count(item => !IsShown(item));
+        var hiddenText = hidden > 0 ? $" ({hidden} livebeeld-opnames verborgen)" : "";
+
+        return $"{_videos.Count - hidden} video's{hiddenText} en {_photos.Count} foto's";
+    }
+
+    // A favorite always stays visible, also when it was recorded during the live view.
+    private bool IsShown(RecordingItem item) =>
+        ShowLiveRecordingsButton.IsChecked == true
+        || item.IsFavorite
+        || item.Recording.Trigger != RecordingTrigger.LiveView;
+
+    private void VideosView_Filter(object sender, FilterEventArgs e) => e.Accepted = IsShown((RecordingItem)e.Item);
+
+    private void ShowLiveRecordingsButton_Changed(object sender, RoutedEventArgs e)
+    {
+        ((CollectionViewSource)Resources["VideosView"]).View.Refresh();
+
+        // While the list is being updated, the next report shows the new numbers.
+        if (_refresh is null)
+        {
+            SetStatus(CountText());
+        }
+    }
 
     private void StopButton_Click(object sender, RoutedEventArgs e)
     {

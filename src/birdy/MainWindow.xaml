@@ -8,7 +8,7 @@
         mc:Ignorable="d"
         Title="birdy" Height="600" Width="1000">
     <Window.Resources>
-        <CollectionViewSource x:Key="VideosView">
+        <CollectionViewSource x:Key="VideosView" Filter="VideosView_Filter">
             <CollectionViewSource.SortDescriptions>
                 <componentModel:SortDescription PropertyName="BeginTime" Direction="Descending" />
             </CollectionViewSource.SortDescriptions>
@@ -26,6 +26,8 @@
         </CollectionViewSource>
 
         <Style x:Key="RecordingList" TargetType="ListBox">
+            <!-- Otherwise the list selects a recording by itself, and birdy would download it. -->
+            <Setter Property="IsSynchronizedWithCurrentItem" Value="False" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="VirtualizingPanel.IsVirtualizingWhenGrouping" Value="True" />
             <Setter Property="ItemTemplate">
@@ -66,6 +68,9 @@
                 <ToggleButton x:Name="LiveButton" Content="Livebeeld" ToolTip="Nu meekijken met de camera"
                               Checked="LiveButton_Changed" Unchecked="LiveButton_Changed" />
                 <Separator />
+                <ToggleButton x:Name="ShowLiveRecordingsButton" Content="Toon livebeeld-opnames"
+                              ToolTip="De camera neemt ook op zolang iemand het livebeeld bekijkt"
+                              Checked="ShowLiveRecordingsButton_Changed" Unchecked="ShowLiveRecordingsButton_Changed" />
                 <ToggleButton x:Name="FavoriteButton" Content="★ Favoriet" IsEnabled="False"
                               Checked="FavoriteButton_Changed" Unchecked="FavoriteButton_Changed" />
                 <Button x:Name="FolderButton" Content="Map openen" Click="FolderButton_Click" />
