@@ -22,11 +22,12 @@ public sealed class Camera(CameraOptions options)
     }
 
     /// <summary>Downloads one file in a session of its own, because a second download in a session is refused.</summary>
-    public async Task<byte[]> DownloadAsync(Recording recording, CancellationToken cancellationToken = default)
+    public async Task<byte[]> DownloadAsync(
+        Recording recording, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
     {
         using var session = await DvripSession.OpenAsync(options, cancellationToken);
 
-        return await session.DownloadAsync(recording, cancellationToken);
+        return await session.DownloadAsync(recording, progress, cancellationToken);
     }
 
     private static async Task ListPeriodAsync(

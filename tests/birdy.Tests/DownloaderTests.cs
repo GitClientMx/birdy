@@ -237,6 +237,19 @@ public sealed class DownloaderTests : IDisposable
     }
 
     [Fact]
+    public async Task ReportsThePercentageOfADownload()
+    {
+        var video = AddFile("[M]", Now.AddHours(-1), [.. Video, .. Enumerable.Repeat((byte)0xFF, 4096 - Video.Length)], kilobytes: 4);
+        var percents = new List<int>();
+
+        await CreateDownloader().DownloadAsync(
+            video, new SynchronousProgress(status => percents.Add(status.Percent)));
+
+        // The fake camera sends pieces of 1000 bytes.
+        Assert.Equal([0, 24, 48, 73, 97, 100], percents);
+    }
+
+    [Fact]
     public async Task CancellingADownloadLeavesTheCameraFreeForTheNext()
     {
         var first = AddFile("[M]", Now.AddHours(-2), Video);
@@ -312,12 +325,13 @@ public sealed class DownloaderTests : IDisposable
         new(new Camera(_fake.Options()), _library, FastOptions(reservedSpace), time ?? new TestTime(Now));
 
     private Recording AddFile(
-        string tag, DateTime begin, byte[] content, MediaType media = MediaType.Video, DateTime? end = null)
+        string tag, DateTime begin, byte[] content, MediaType media = MediaType.Video, DateTime? end = null,
+        int kilobytes = 1)
     {
         var extension = media == MediaType.Photo ? "jpg" : "h264";
         var recording = new Recording(
             $"/idea0/{begin:yyyy-MM-dd}/001/{begin:HH.mm.ss}{tag}[@d7e][0].{extension}",
-            media, begin, end ?? begin.AddSeconds(8), 1);
+            media, begin, end ?? begin.AddSeconds(8), kilobytes);
         _fake.Files.Add((recording, content));
 
         return recording;

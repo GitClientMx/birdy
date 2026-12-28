@@ -13,6 +13,8 @@ public partial class VideoPanel : UserControl
     private MediaPlayer? _player;
     private Task _commands = Task.CompletedTask;
     private bool _isUpdatingSlider;
+    private bool _isWaitingForLive;
+    private bool _isLive;
 
     public VideoPanel()
     {
@@ -22,19 +24,39 @@ public partial class VideoPanel : UserControl
         _timer.Stop();
     }
 
-    public void Play(string path)
+    /// <summary>The first image of the live view is there.</summary>
+    public event EventHandler? LiveStarted;
+
+    /// <summary>The live view did not start, or the camera stopped sending.</summary>
+    public event EventHandler? LiveEnded;
+
+    public void Play(string path) => Play(new Uri(path), isLive: false);
+
+    public void PlayLive(Uri address) => Play(address, isLive: true);
+
+    private void Play(Uri address, bool isLive)
     {
         if (_player is null)
         {
-            _vlc = new LibVLC();
+            // The camera can take longer than the usual 5 seconds to start the live view.
+            _vlc = new LibVLC("--ipv4-timeout=20000");
             _player = new MediaPlayer(_vlc);
             VideoView.MediaPlayer = _player;
         }
 
+        _isLive = _isWaitingForLive = isLive;
+        Controls.Visibility = isLive ? Visibility.Collapsed : Visibility.Visible;
         var vlc = _vlc!;
         Run(player =>
         {
-            using var media = new Media(vlc, new Uri(path));
+            using var media = new Media(vlc, address);
+
+            if (isLive)
+            {
+                media.AddOption(":rtsp-tcp");
+                media.AddOption(":network-caching=1500");
+            }
+
             player.Play(media);
         });
         _timer.Start();
@@ -106,6 +128,18 @@ public partial class VideoPanel : UserControl
         }
 
         var state = player.State;
+
+        if (_isLive)
+        {
+            // Commands run one after another, so until this one is done the state is that of the previous video.
+            if (_commands.IsCompleted)
+            {
+                CheckLive(player, state);
+            }
+
+            return;
+        }
+
         var hasEnded = state == VLCState.Ended;
         var length = Math.Max(player.Length, 0);
         PlayButton.Content = hasEnded ? "Opnieuw" : state == VLCState.Paused ? "Afspelen" : "Pauze";
@@ -120,6 +154,20 @@ public partial class VideoPanel : UserControl
             _isUpdatingSlider = true;
             TimeSlider.Value = hasEnded ? 1 : Math.Max(player.Position, 0);
             _isUpdatingSlider = false;
+        }
+    }
+
+    private void CheckLive(MediaPlayer player, VLCState state)
+    {
+        if (state is VLCState.Ended or VLCState.Error)
+        {
+            _timer.Stop();
+            LiveEnded?.Invoke(this, EventArgs.Empty);
+        }
+        else if (_isWaitingForLive && player.VoutCount > 0)
+        {
+            _isWaitingForLive = false;
+            LiveStarted?.Invoke(this, EventArgs.Empty);
         }
     }
 

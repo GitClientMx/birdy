@@ -17,6 +17,11 @@
             <Button DockPanel.Dock="Right" Content="Bladeren…" Padding="8,0" Margin="6,0,0,0" Click="BrowseButton_Click" />
             <TextBox x:Name="FolderBox" />
         </DockPanel>
+        <Label Content="_go2rtc, alleen nodig voor livebeeld" Target="{Binding ElementName=Go2RtcBox}" Padding="0,8,0,4" />
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Content="Bladeren…" Padding="8,0" Margin="6,0,0,0" Click="BrowseGo2RtcButton_Click" />
+            <TextBox x:Name="Go2RtcBox" />
+        </DockPanel>
         <TextBlock Text="De inloggegevens staan versleuteld in Windows Referentiebeheer."
                    Foreground="Gray" TextWrapping="Wrap" Margin="0,8,0,0" />
         <TextBlock x:Name="ErrorText" Foreground="Firebrick" TextWrapping="Wrap" Margin="0,8,0,0" />

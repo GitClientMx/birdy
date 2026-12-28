@@ -15,13 +15,17 @@ public enum DownloadState
     Failed,
 }
 
-/// <summary>Saved is the recording that was just downloaded, and Found are new recordings in the list.</summary>
+/// <summary>
+/// Saved is the recording that was just downloaded, and Found are new recordings in the list.
+/// Percent is how much of the current file is received.
+/// </summary>
 public sealed record DownloadStatus(
     DownloadState State,
     int Completed = 0,
     int Total = 0,
     StoredRecording? Saved = null,
     IReadOnlyList<Recording>? Found = null,
+    int Percent = 0,
     Exception? Error = null);
 
 public sealed class DownloaderOptions
@@ -79,7 +83,7 @@ public sealed class Downloader(
         {
             progress?.Report(new DownloadStatus(DownloadState.Downloading, 0, 1));
 
-            return FetchAsync(recording, cancellationToken);
+            return FetchAsync(recording, progress is null ? null : new PercentProgress(recording, progress), cancellationToken);
         }, progress, cancellationToken);
 
     /// <summary>
@@ -125,7 +129,7 @@ public sealed class Downloader(
 
             try
             {
-                var saved = await FetchAsync(recording, cancellationToken);
+                var saved = await FetchAsync(recording, null, cancellationToken);
                 completed++;
                 failuresInARow = 0;
                 progress?.Report(new DownloadStatus(DownloadState.Downloading, completed, pending.Count, saved));
@@ -160,7 +164,8 @@ public sealed class Downloader(
         }
     }
 
-    private async Task<StoredRecording> FetchAsync(Recording recording, CancellationToken cancellationToken)
+    private async Task<StoredRecording> FetchAsync(
+        Recording recording, IProgress<long>? progress, CancellationToken cancellationToken)
     {
         if (library.FreeSpace < _options.ReservedSpace + recording.SizeInKilobytes * 1024L)
         {
@@ -171,7 +176,7 @@ public sealed class Downloader(
 
         try
         {
-            return library.Save(recording, await camera.DownloadAsync(recording, cancellationToken));
+            return library.Save(recording, await camera.DownloadAsync(recording, progress, cancellationToken));
         }
         catch (CameraException exception) when (exception is not CameraLoginException)
         {
@@ -244,6 +249,23 @@ public sealed class Downloader(
         finally
         {
             _listGate.Release();
+        }
+    }
+
+    /// <summary>Reports whole percents only, because a file arrives in thousands of pieces.</summary>
+    private sealed class PercentProgress(Recording recording, IProgress<DownloadStatus> progress) : IProgress<long>
+    {
+        private int _last;
+
+        public void Report(long received)
+        {
+            var percent = (int)Math.Min(100, received * 100 / Math.Max(1, recording.SizeInKilobytes * 1024L));
+
+            if (percent != _last)
+            {
+                _last = percent;
+                progress.Report(new DownloadStatus(DownloadState.Downloading, 0, 1, Percent: percent));
+            }
         }
     }
 }
