@@ -21,6 +21,7 @@
         <Geometry x:Key="CameraIcon">M3,7 H15 V17 H3 Z M15,11 L21,8 V16 L15,13</Geometry>
         <Geometry x:Key="SettingsIcon">M4,7 H13 M17,7 H20 M4,17 H7 M11,17 H20 M13,7 A2,2 0 1 0 17,7 A2,2 0 1 0 13,7 M7,17 A2,2 0 1 0 11,17 A2,2 0 1 0 7,17</Geometry>
         <Geometry x:Key="DownloadIcon">M12,4 V15 M7,10 L12,15 17,10 M5,20 H19</Geometry>
+        <Geometry x:Key="CheckIcon">M5,12 L10,17 19,7</Geometry>
         <Geometry x:Key="OlderIcon">M15,5 L8,12 15,19</Geometry>
         <Geometry x:Key="NewerIcon">M9,5 L16,12 9,19</Geometry>
         <Geometry x:Key="PlayIcon">M8,5 L19,12 8,19 Z</Geometry>

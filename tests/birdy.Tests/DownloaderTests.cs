@@ -349,6 +349,119 @@ public sealed class DownloaderTests : IDisposable
     }
 
     [Fact]
+    public async Task DownloadsOnlyNewMotionWhenAsked()
+    {
+        var today = AddFile("[M]", Now.AddHours(-1), Video);
+        var yesterday = AddFile("[M]", Now.Date.AddDays(-1), Video);
+        var photo = AddFile("[M]", Now.AddHours(-2), Photo, MediaType.Photo);
+        AddFile("[R]", Now.AddHours(-3), Video);
+        AddFile("[M]", Now.Date.AddDays(-1).AddSeconds(-1), Video);
+        AddFile("[M]", Now.AddDays(-20), Video);
+
+        await CreateDownloader().RunOnceAsync(onlyNew: true);
+
+        Assert.Equal([today, yesterday], Downloaded(MediaType.Video).Select(item => item.Recording));
+        Assert.Equal(photo, Assert.Single(Downloaded(MediaType.Photo)).Recording);
+
+        // Two lists and three downloads: the camera is not awake for long, so no history.
+        Assert.Equal(5, _fake.LoginCount);
+    }
+
+    [Fact]
+    public async Task DownloadsEverythingWithTheSameDownloaderAfterOnlyNew()
+    {
+        AddFile("[M]", Now.AddHours(-1), Video);
+        AddFile("[R]", Now.AddHours(-3), Video);
+        AddFile("[M]", Now.AddDays(-20), Video);
+        var downloader = CreateDownloader();
+
+        await downloader.RunOnceAsync(onlyNew: true);
+        Assert.Single(Downloaded(MediaType.Video));
+
+        await downloader.RunOnceAsync();
+        Assert.Equal(3, Downloaded(MediaType.Video).Count());
+    }
+
+    [Fact]
+    public async Task ListsWhatWasRecordedWhileTheComputerWasOffWithoutDownloadingIt()
+    {
+        var known = AddFile("[M]", Now.AddDays(-6), Video);
+        var missed = AddFile("[M]", Now.AddDays(-4), Video);
+        _library.Add([known]);
+
+        await CreateDownloader().RunOnceAsync(onlyNew: true);
+
+        Assert.Equal([missed, known], _library.GetRecordings(MediaType.Video).Select(item => item.Recording));
+        Assert.Equal(0, DownloadCount);
+    }
+
+    [Fact]
+    public async Task DoesNotDownloadAgainWhatTheUserRemovedOrHid()
+    {
+        var removed = AddFile("[M]", Now.AddHours(-1), Video);
+        var hidden = AddFile("[M]", Now.AddHours(-2), Video);
+        _library.Add([removed, hidden]);
+        _library.MarkRemoved(removed);
+        _library.SetHidden(hidden, true);
+        var downloader = CreateDownloader();
+
+        await downloader.RunOnceAsync(onlyNew: true);
+        Assert.Equal(0, DownloadCount);
+
+        await downloader.DownloadAsync(removed);
+        Assert.Equal(removed, Assert.Single(Downloaded(MediaType.Video)).Recording);
+    }
+
+    [Fact]
+    public async Task SkipsWhatTheUserHidDuringTheRound()
+    {
+        var first = AddFile("[M]", Now.AddHours(-1), Video);
+        var second = AddFile("[M]", Now.AddHours(-2), Video);
+
+        await CreateDownloader().RunOnceAsync(onlyNew: true, progress: new SynchronousProgress(status =>
+        {
+            if (status.Saved is not null)
+            {
+                _library.SetHidden(second, true);
+            }
+        }));
+
+        Assert.Equal(first, Assert.Single(Downloaded(MediaType.Video)).Recording);
+        Assert.Equal(1, DownloadCount);
+    }
+
+    [Fact]
+    public async Task ComesBackSoonForARecordingThatJustEnded()
+    {
+        var video = AddFile("[M]", Now.AddSeconds(-20), Video);
+        var time = new TestTime(Now);
+        using var source = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var options = new DownloaderOptions
+        {
+            ReservedSpace = 0,
+            PauseAfterRound = TimeSpan.FromHours(1),
+            SettlePause = TimeSpan.FromMilliseconds(10),
+        };
+        var progress = new SynchronousProgress(status =>
+        {
+            if (status.State == DownloadState.UpToDate)
+            {
+                time.Now = Now.AddMinutes(2);
+            }
+
+            if (status.Saved is not null)
+            {
+                source.Cancel();
+            }
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => new Downloader(new Camera(_fake.Options()), _library, options, time).RunAsync(progress, source.Token, onlyNew: true));
+
+        Assert.Equal(video, Assert.Single(Downloaded(MediaType.Video)).Recording);
+    }
+
+    [Fact]
     public async Task KeepsARecordingHiddenWhenTheListIsUpdated()
     {
         var video = AddFile("[M]", Now.AddHours(-1), Video);
@@ -374,7 +487,7 @@ public sealed class DownloaderTests : IDisposable
         {
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = $"ALTER TABLE Recordings DROP COLUMN IsHidden; PRAGMA user_version = {version}";
+            command.CommandText = $"ALTER TABLE Recordings DROP COLUMN IsHidden; ALTER TABLE Recordings DROP COLUMN IsRemoved; PRAGMA user_version = {version}";
             command.ExecuteNonQuery();
         }
 

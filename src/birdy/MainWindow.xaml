@@ -145,6 +145,23 @@
                     <Button x:Name="StopButton" Content="Stoppen" Tag="{StaticResource StopIcon}" Visibility="Collapsed"
                             Style="{StaticResource ActionButton}" Background="Transparent"
                             BorderBrush="{StaticResource InkBrush}" Click="StopButton_Click" />
+                    <ToggleButton x:Name="DownloadNewButton" Content="Nieuwe ophalen" Margin="10,0,0,0"
+                                  Click="DownloadNewButton_Click"
+                                  ToolTip="Opnames van vandaag en gisteren vanzelf ophalen zodra de camera wakker is">
+                        <ToggleButton.Style>
+                            <Style TargetType="ToggleButton" BasedOn="{StaticResource ActionButton}">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="BorderBrush" Value="{StaticResource InkBrush}" />
+                                <Setter Property="Tag" Value="{StaticResource DownloadIcon}" />
+                                <Style.Triggers>
+                                    <Trigger Property="IsChecked" Value="True">
+                                        <Setter Property="Background" Value="White" />
+                                        <Setter Property="Tag" Value="{StaticResource CheckIcon}" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ToggleButton.Style>
+                    </ToggleButton>
                     <ToggleButton x:Name="LiveButton" Tag="{StaticResource CameraIcon}" Margin="10,0"
                                   ToolTip="Nu meekijken met de camera"
                                   Checked="LiveButton_Changed" Unchecked="LiveButton_Changed">

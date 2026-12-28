@@ -36,6 +36,9 @@ public sealed class DownloaderOptions
     /// <summary>How long to leave the camera alone after a round, so it can go to sleep.</summary>
     public TimeSpan PauseAfterRound { get; init; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>The pause when the camera has a recording that just ended, so birdy gets it before the camera sleeps.</summary>
+    public TimeSpan SettlePause { get; init; } = TimeSpan.FromSeconds(20);
+
     /// <summary>How far back the first list goes.</summary>
     public int HistoryInMonths { get; init; } = 24;
 
@@ -74,7 +77,7 @@ public sealed class Downloader(
 
         return RetryWhileUnreachableAsync(async () =>
         {
-            await UpdateListAsync(progress, cancellationToken);
+            await UpdateListAsync(withHistory: true, progress, cancellationToken);
             progress?.Report(new DownloadStatus(DownloadState.UpToDate));
 
             return true;
@@ -88,7 +91,8 @@ public sealed class Downloader(
         progress?.Report(new DownloadStatus(DownloadState.Downloading, 0, 1));
 
         return RetryWhileUnreachableAsync(
-            () => FetchAsync(recording, progress is null ? null : new PercentProgress(recording, progress), cancellationToken),
+            async () => (await FetchAsync(
+                recording, progress is null ? null : new PercentProgress(recording, progress), cancellationToken))!,
             progress,
             cancellationToken);
     }
@@ -96,8 +100,10 @@ public sealed class Downloader(
     /// <summary>
     /// Keeps downloading until it is cancelled. Stops with an exception when waiting does not help:
     /// a refused login (more tries could lock the account), a full disk or a folder that cannot be written.
+    /// For onlyNew, see <see cref="RunOnceAsync"/>.
     /// </summary>
-    public async Task RunAsync(IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default)
+    public async Task RunAsync(
+        IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default, bool onlyNew = false)
     {
         while (true)
         {
@@ -105,7 +111,10 @@ public sealed class Downloader(
 
             try
             {
-                await RunOnceAsync(progress, cancellationToken);
+                if (await RunOnceAsync(progress, cancellationToken, onlyNew))
+                {
+                    wait = _options.SettlePause;
+                }
             }
             catch (CameraUnreachableException exception)
             {
@@ -121,13 +130,18 @@ public sealed class Downloader(
         }
     }
 
-    /// <summary>Asks for new recordings and downloads everything that is missing.</summary>
-    public async Task RunOnceAsync(IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Asks for new recordings and downloads everything that is missing, or with onlyNew
+    /// only what the camera recorded today and yesterday because something moved.
+    /// Returns whether the camera has a recording that just ended, which is for the next time.
+    /// </summary>
+    public async Task<bool> RunOnceAsync(
+        IProgress<DownloadStatus>? progress = null, CancellationToken cancellationToken = default, bool onlyNew = false)
     {
         progress?.Report(new DownloadStatus(DownloadState.Listing));
-        await UpdateListAsync(progress, cancellationToken);
+        var isSettling = await UpdateListAsync(withHistory: !onlyNew, progress, cancellationToken);
 
-        var pending = library.GetPending();
+        var pending = library.GetPending().Where(recording => !onlyNew || IsNew(recording)).ToList();
         var completed = 0;
         var failuresInARow = 0;
 
@@ -137,7 +151,7 @@ public sealed class Downloader(
 
             try
             {
-                var saved = await FetchAsync(recording, null, cancellationToken);
+                var saved = await FetchAsync(recording, null, cancellationToken, onlyIfPending: true);
                 completed++;
                 failuresInARow = 0;
                 progress?.Report(new DownloadStatus(DownloadState.Downloading, completed, pending.Count, saved));
@@ -152,7 +166,14 @@ public sealed class Downloader(
         }
 
         progress?.Report(new DownloadStatus(DownloadState.UpToDate, completed, pending.Count));
+
+        return isSettling;
     }
+
+    private DateTime StartOfYesterday => _timeProvider.GetLocalNow().Date.AddDays(-1);
+
+    private bool IsNew(Recording recording) =>
+        recording.BeginTime >= StartOfYesterday && recording.Trigger != RecordingTrigger.LiveView;
 
     private async Task<T> RetryWhileUnreachableAsync<T>(
         Func<Task<T>> action, IProgress<DownloadStatus>? progress, CancellationToken cancellationToken)
@@ -172,8 +193,9 @@ public sealed class Downloader(
         }
     }
 
-    private async Task<StoredRecording> FetchAsync(
-        Recording recording, IProgress<long>? progress, CancellationToken cancellationToken)
+    /// <summary>With onlyIfPending the result is null when the recording was downloaded, hidden or removed meanwhile.</summary>
+    private async Task<StoredRecording?> FetchAsync(
+        Recording recording, IProgress<long>? progress, CancellationToken cancellationToken, bool onlyIfPending = false)
     {
         if (library.FreeSpace < _options.ReservedSpace + recording.SizeInKilobytes * 1024L)
         {
@@ -184,6 +206,11 @@ public sealed class Downloader(
 
         try
         {
+            if (onlyIfPending && library.GetPending().All(pending => pending.FileName != recording.FileName))
+            {
+                return null;
+            }
+
             return library.Save(recording, await camera.DownloadAsync(recording, progress, cancellationToken));
         }
         catch (CameraException exception) when (exception is not CameraLoginException)
@@ -200,9 +227,12 @@ public sealed class Downloader(
     /// <summary>
     /// Asks for the recordings since the latest known one, and once per run also for all earlier months. The camera
     /// cannot tell an empty month from an error, so this way a month that was missed is found the next time.
+    /// Returns whether a recording of movement just ended and is not in the list yet.
     /// </summary>
-    private async Task UpdateListAsync(IProgress<DownloadStatus>? progress, CancellationToken cancellationToken)
+    private async Task<bool> UpdateListAsync(
+        bool withHistory, IProgress<DownloadStatus>? progress, CancellationToken cancellationToken)
     {
+        var isSettling = false;
         await _listGate.WaitAsync(cancellationToken);
 
         try
@@ -211,11 +241,24 @@ public sealed class Downloader(
 
             foreach (var media in new[] { MediaType.Photo, MediaType.Video })
             {
-                if (library.LatestBeginTime(media) is { } latest)
+                var from = library.LatestBeginTime(media) - Overlap;
+
+                // Without the history the list always has to cover today and yesterday.
+                if (!withHistory && !(from < StartOfYesterday))
+                {
+                    from = StartOfYesterday;
+                }
+
+                if (from is { } begin)
                 {
                     // The clock of the camera may be ahead.
-                    await ListAsync(media, latest - Overlap, now + Overlap);
+                    await ListAsync(media, begin, now + Overlap);
                 }
+            }
+
+            if (!withHistory)
+            {
+                return isSettling;
             }
 
             _history ??= new(
@@ -231,6 +274,8 @@ public sealed class Downloader(
                 _history.Dequeue();
             }
 
+            return isSettling;
+
             async Task ListAsync(MediaType media, DateTime from, DateTime to)
             {
                 await _cameraGate.WaitAsync(cancellationToken);
@@ -245,6 +290,9 @@ public sealed class Downloader(
                     _cameraGate.Release();
                 }
 
+                // Not when the clock of the camera is far ahead: then birdy would keep it awake.
+                isSettling |= found.Any(recording => recording.Trigger == RecordingTrigger.Motion
+                    && recording.EndTime > now - SettleTime && recording.EndTime <= now + SettleTime);
                 var added = library.Add(found.Where(recording => recording.EndTime <= now - SettleTime));
                 progress?.Report(new DownloadStatus(DownloadState.Listing, Found: added.Count > 0 ? added : null));
             }
