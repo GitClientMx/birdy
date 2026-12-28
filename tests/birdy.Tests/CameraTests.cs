@@ -102,7 +102,7 @@ public class CameraTests
     [Fact]
     public async Task ReportsUnreachableWhenTheConnectionDrops()
     {
-        using var fake = new FakeCamera { DropDuringDownload = true };
+        using var fake = new FakeCamera { DownloadsToDrop = 1 };
         var recording = Video(December);
         fake.Files.Add((recording, Bytes(3 * 1024)));
 

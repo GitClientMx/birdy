@@ -1,0 +1,27 @@
+using System.Text.Json;
+
+namespace birdy.Core;
+
+/// <summary>The settings of the app. The user name and password are not here but in <see cref="CredentialStore"/>.</summary>
+public sealed record AppSettings
+{
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    public static string DefaultPath { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "birdy", "settings.json");
+
+    public string CameraHost { get; init; } = "";
+    public int CameraPort { get; init; } = 34567;
+    public string LibraryFolder { get; init; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "birdy");
+
+    public static AppSettings Load(string path) =>
+        File.Exists(path) ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path)) ?? new AppSettings() : new AppSettings();
+
+    public void Save(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        File.WriteAllText(path + ".part", JsonSerializer.Serialize(this, JsonOptions));
+        File.Move(path + ".part", path, overwrite: true);
+    }
+}
