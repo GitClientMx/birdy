@@ -41,6 +41,7 @@ curl http://localhost:8080/api/status      # -> the current state as JSON
 | `BIRDY_CAMERA_USER` | The camera login name | (empty) |
 | `BIRDY_CAMERA_PASSWORD` | The camera password | (empty) |
 | `BIRDY_LIBRARY` | Where the recordings are stored | `/library` |
+| `BIRDY_FFMPEG` | The ffmpeg program, for the video thumbnails | `ffmpeg` |
 | `BIRDY_AUTOFETCH` | `0` turns the background fetcher off | on |
 
 ## What the app talks to
@@ -51,6 +52,7 @@ curl http://localhost:8080/api/status      # -> the current state as JSON
 | `GET /api/status` | The state, progress and how many recordings are still only on the camera |
 | `GET /api/recordings?media=video` or `photo` | The known recordings, newest first |
 | `GET /api/file?name=<FileName>` | The downloaded photo or video |
+| `GET /api/thumbnail?name=<FileName>` | A small image for the list; `404` when there is none yet |
 | `POST /api/favorite` `{ "fileName": "...", "value": true }` | Marks a favorite |
 | `POST /api/hidden` `{ "fileName": "...", "value": true }` | Hides a recording |
 | `POST /api/removed` `{ "fileName": "..." }` | Removes the downloaded file |

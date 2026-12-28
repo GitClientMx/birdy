@@ -1,4 +1,5 @@
 using birdy.Core;
+using birdy.Server;
 
 // A small service for the always-on home server. It keeps a library of the recordings up to date on its own,
 // so nothing is missed while the desktop app is closed, and lets the app read that library over the network.
@@ -15,6 +16,9 @@ builder.Services.AddSingleton(provider => new Camera(provider.GetRequiredService
 builder.Services.AddSingleton(provider => new Downloader(
     provider.GetRequiredService<Camera>(), provider.GetRequiredService<RecordingLibrary>()));
 builder.Services.AddSingleton<StatusHolder>();
+builder.Services.AddSingleton(provider => new ThumbnailMaker(
+    provider.GetRequiredService<RecordingLibrary>(),
+    Environment.GetEnvironmentVariable("BIRDY_FFMPEG") ?? "ffmpeg"));
 builder.Services.AddSingleton(new FetchOptions(autoFetch));
 builder.Services.AddHostedService<FetchService>();
 
@@ -45,6 +49,11 @@ app.MapGet("/api/file", (RecordingLibrary library, string name) =>
 
     return Results.File(path, type, enableRangeProcessing: true);
 });
+
+app.MapGet("/api/thumbnail", async (ThumbnailMaker thumbnails, string name, CancellationToken cancellationToken) =>
+    await thumbnails.GetAsync(name, cancellationToken) is { } path && File.Exists(path)
+        ? Results.File(path, "image/jpeg")
+        : Results.NotFound());
 
 app.MapPost("/api/favorite", (RecordingLibrary library, ToggleRequest request) =>
     Apply(library, request.FileName, stored => library.SetFavorite(stored.Recording, request.Value)));
